@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIPERU · Sistem Pemakaian Ruangan</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="assets/css/style.css">
+</head>
+<body>
+  <div id="app" v-cloak>
+    <header class="bilah">
+      <div class="bilah-isi">
+        <div class="merek">
+          <span class="logo" aria-hidden="true">S</span>
+          <span><strong>SIPERU</strong><small>Sistem Pemakaian Ruangan</small></span>
+        </div>
+        <div class="pengguna" v-if="masuk">
+          <span class="nama-pengguna">{{ pengguna.nama }}</span>
+          <button type="button" class="sekunder keluar" @click="keluar">Keluar</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ========== Halaman login (tampil lebih dulu) ========== -->
+    <div v-if="!masuk" class="login-grid">
+      <div class="login-intro">
+        <span class="eyebrow">Selamat datang</span>
+        <h1>Kelola pemakaian ruangan dengan rapi.</h1>
+        <p class="lead">Catat instansi pemakai, nomor telepon, dan surat bukti pemakaian untuk setiap ruangan dalam satu daftar.</p>
+        <ul class="chip-ruangan" aria-label="Ruangan yang dikelola">
+          <li v-for="r in ruanganList" :key="r">{{ r }}</li>
+        </ul>
+      </div>
+      <login-form @masuk="prosesMasuk"></login-form>
+    </div>
+
+    <!-- ========== Halaman utama (setelah login) ========== -->
+    <template v-else>
+      <div class="hero kecil-hero">
+        <span class="eyebrow">Pemakaian Ruangan</span>
+        <h1 style="margin-bottom:6px">Daftar Pemakaian Ruangan</h1>
+        <p class="lead">Catat dan pantau pemakaian Auditorium, Sonokeling, Rimbawan 1, dan Rimbawan 2.</p>
+      </div>
+      <main>
+        <p v-if="pesanSimpan" class="pesan" role="alert">{{ pesanSimpan }}</p>
+        <room-table :daftar="daftar" :ruangan-list="ruanganList"
+                    @tambah="tambah" @ubah="ubah" @hapus="hapus" @ubah-surat="ubahSurat"></room-table>
+      </main>
+    </template>
+
+    <p v-if="pesan" class="pesan sukses toast" role="status">{{ pesan }}</p>
+    <footer class="kaki"><p>SIPERU · Tugas 3 Pemrograman Berbasis Web · Vue.js dengan Component dan Template. Data bersifat contoh dan disimpan di browser.</p></footer>
+  </div>
+
+  <!-- ================= Template komponen ================= -->
+  <script type="text/x-template" id="tpl-modal">
+    <div v-if="tampil" class="modal-latar" @click.self="$emit('batal')">
+      <div :class="['modal', { lebar: lebar }]" role="dialog" aria-modal="true" aria-labelledby="judul-modal">
+        <h3 id="judul-modal">{{ judul }}</h3>
+        <slot></slot>
+        <div class="baris-tombol">
+          <button v-if="tombolYa" type="button" :class="{ 'tombol-bahaya': bahaya }" @click="$emit('ya')">{{ teksYa }}</button>
+          <button type="button" class="sekunder" ref="batal" @click="$emit('batal')">{{ teksBatal }}</button>
+        </div>
+      </div>
+    </div>
+  </script>
+
+  <script type="text/x-template" id="tpl-login">
+    <section class="kotak login-kartu" aria-labelledby="judul-login">
+      <h2 id="judul-login">Masuk</h2>
+      <p class="kecil">Gunakan akun pengelola untuk mengakses daftar pemakaian ruangan.</p>
+      <form @submit.prevent="masuk" novalidate>
+        <label for="l-user">Nama pengguna</label>
+        <input id="l-user" ref="username" v-model="username" autocomplete="username" :aria-invalid="Boolean(errors.username)">
+        <small class="error" v-text="errors.username"></small>
+
+        <label for="l-sandi">Kata sandi</label>
+        <input id="l-sandi" ref="password" v-model="password" :type="lihat ? 'text' : 'password'" autocomplete="current-password" :aria-invalid="Boolean(errors.password)">
+        <small class="error" v-text="errors.password"></small>
+        <label class="label-checkbox"><input type="checkbox" v-model="lihat"> Tampilkan kata sandi</label>
+
+        <p v-if="galat" class="pesan" role="alert" style="margin-top:16px">{{ galat }}</p>
+        <button type="submit" class="tombol-penuh">Masuk</button>
+      </form>
+      <p class="akun-contoh">Akun contoh: nama pengguna <code>admin</code>, kata sandi <code>admin123</code></p>
+    </section>
+  </script>
+
+  <script type="text/x-template" id="tpl-room-form">
+    <section class="kotak" aria-labelledby="judul-form">
+      <h2 id="judul-form">{{ modeEdit ? 'Edit Pemakaian Ruangan' : 'Tambah Pemakaian Ruangan' }}</h2>
+      <p class="kecil">Kolom bertanda * wajib diisi. Tekan <strong>Enter</strong> untuk menyimpan, atau <strong>Esc</strong> untuk membatalkan.</p>
+      <form @submit.prevent="simpan" @keydown.enter="tekanEnter" @keydown.esc="$emit('batal')" novalidate>
+        <div class="form-grid">
+          <div>
+            <label for="f-ruangan">Ruangan *</label>
+            <select id="f-ruangan" ref="ruangan" v-model="form.ruangan" :aria-invalid="Boolean(errors.ruangan)">
+              <option value="">Pilih ruangan</option>
+              <option v-for="r in ruanganList" :key="r" :value="r">{{ r }}</option>
+            </select>
+            <small class="error" v-text="errors.ruangan"></small>
+          </div>
+          <div>
+            <label for="f-instansi">Nama instansi *</label>
+            <input id="f-instansi" v-model="form.instansi" maxlength="100" :aria-invalid="Boolean(errors.instansi)">
+            <small class="error" v-text="errors.instansi"></small>
+          </div>
+          <div>
+            <label for="f-tanggal">Tanggal pemakaian *</label>
+            <input id="f-tanggal" type="date" v-model="form.tanggal" :aria-invalid="Boolean(errors.tanggal)">
+            <small class="kecil"><span v-if="form.tanggal">{{ form.tanggal | tanggalIndo }} ·</span> <button type="button" class="tautan-do" @click="pakaiHariIni">pakai tanggal hari ini</button></small>
+            <small class="error" v-text="errors.tanggal"></small>
+          </div>
+          <div>
+            <label for="f-telepon">Nomor telepon *</label>
+            <input id="f-telepon" type="tel" inputmode="tel" v-model="form.telepon" placeholder="0812-3456-7890" :aria-invalid="Boolean(errors.telepon)">
+            <small class="error" v-text="errors.telepon"></small>
+          </div>
+          <div class="kolom-penuh">
+            <label for="f-surat">Surat bukti pemakaian ruangan (gambar, opsional)</label>
+            <input id="f-surat" type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="pilihFile" :aria-invalid="Boolean(errors.surat)">
+            <small class="kecil">Format JPG, PNG, WEBP, atau GIF, maksimal 5 MB. Gambar otomatis diperkecil agar muat di penyimpanan browser. Bisa juga diunggah nanti dari tabel.</small>
+            <small class="error" v-text="errors.surat"></small>
+            <div class="pratinjau" v-if="form.surat">
+              <img :src="form.surat" alt="Pratinjau surat bukti pemakaian ruangan">
+              <button type="button" class="sekunder kecil-tombol" @click="hapusSurat">Hapus gambar</button>
+            </div>
+          </div>
+        </div>
+        <p v-if="Object.keys(errors).length" class="pesan" role="alert" style="margin-top:16px">Periksa kolom yang ditandai sebelum menyimpan.</p>
+        <div class="baris-tombol">
+          <button type="submit" :disabled="memproses">{{ modeEdit ? 'Simpan perubahan' : 'Simpan pemakaian' }}</button>
+          <button type="button" class="sekunder" @click="$emit('batal')">Batal</button>
+        </div>
+      </form>
+    </section>
+  </script>
+
+  <script type="text/x-template" id="tpl-room-table">
+    <div class="halaman">
+      <div class="statistik" aria-label="Jumlah pemakaian per ruangan">
+        <div v-for="(r, i) in ruanganList" :key="r" :class="['stat', 's-r' + (i + 1)]">
+          <b>{{ hitungRuangan[r] }}</b><span>{{ r }}</span>
+        </div>
+      </div>
+
+      <section class="kotak">
+        <div class="bagian-atas">
+          <div>
+            <h2>Daftar Ruangan</h2>
+            <p style="margin:0">Cari, saring, dan urutkan data pemakaian ruangan.</p>
+          </div>
+          <div class="baris-tombol" style="margin:0">
+            <button type="button" class="sekunder" @click="resetFilter">Reset filter</button>
+            <button type="button" class="tombol-aksen" @click="bukaTambah">+ Tambah pemakaian</button>
+          </div>
+        </div>
+        <div class="filter-grid">
+          <div>
+            <label for="filter-ruangan">Ruangan</label>
+            <select id="filter-ruangan" v-model="filterRuangan">
+              <option value="">Semua ruangan</option>
+              <option v-for="r in ruanganList" :key="r" :value="r">{{ r }}</option>
+            </select>
+          </div>
+          <div>
+            <label for="cari">Cari instansi / telepon / tanggal</label>
+            <input id="cari" type="search" v-model="cari" placeholder="Instansi, nomor, atau tanggal" autocomplete="off" @keyup.esc="cari = ''">
+          </div>
+          <div>
+            <label for="urutan">Urutkan berdasarkan</label>
+            <select id="urutan" v-model="urutan">
+              <option value="ruangan">Ruangan</option>
+              <option value="tanggal">Tanggal (terdekat dahulu)</option>
+              <option value="instansi">Nama instansi (A–Z)</option>
+            </select>
+          </div>
+        </div>
+        <p id="ringkasan" class="kecil" style="margin-bottom:0">Menampilkan <strong>{{ tampil.length }}</strong> dari {{ daftar.length }} data · <strong>{{ tanpaSurat }}</strong> belum memiliki surat bukti.</p>
+      </section>
+
+      <!-- :key membuat formulir dibuat baru setiap dibuka, sehingga isinya selalu segar. -->
+      <room-form v-if="formTerbuka" :key="kunciForm" :item="itemEdit" :ruangan-list="ruanganList"
+                 @simpan="simpan" @batal="tutupForm"></room-form>
+
+      <section class="kotak" aria-label="Tabel pemakaian ruangan">
+        <p v-if="galatUnggah" class="pesan" role="alert" style="margin-top:0">{{ galatUnggah }}</p>
+        <div class="tabel-scroll" tabindex="0" role="region" aria-label="Tabel pemakaian ruangan dapat digeser">
+          <table class="tabel-ruang">
+            <caption>Daftar pemakaian ruangan</caption>
+            <thead>
+              <tr>
+                <th scope="col">No</th><th scope="col">Ruangan</th><th scope="col">Tanggal</th><th scope="col">Nama Instansi</th>
+                <th scope="col">Nomor Telepon</th><th scope="col">Surat Bukti Pemakaian</th><th scope="col">Aksi</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(item, index) in tampil" :key="item.id">
+                <td>{{ index + 1 }}</td>
+                <td>{{ item.ruangan }}</td>
+                <td>{{ item.tanggal | tanggalIndo }}</td>
+                <td>{{ item.instansi }}</td>
+                <td>{{ item.telepon }}</td>
+                <td>
+                  <div class="sel-surat">
+                    <template v-if="item.surat">
+                      <button type="button" class="thumb-btn" @click="suratLihat = item" :aria-label="'Lihat surat bukti ' + item.instansi">
+                        <img class="thumb" :src="item.surat" :alt="'Surat bukti pemakaian ' + item.ruangan + ' oleh ' + item.instansi">
+                      </button>
+                      <label class="tombol-unggah">Ganti
+                        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="unggahBaris($event, item)" :aria-label="'Ganti surat bukti ' + item.instansi">
+                      </label>
+                      <button type="button" class="sekunder kecil-tombol" @click="hapusSuratBaris(item)" :aria-label="'Hapus surat bukti ' + item.instansi">Hapus</button>
+                    </template>
+                    <template v-else>
+                      <span class="status menipis"><span class="simbol" aria-hidden="true">⚠</span>Belum diunggah</span>
+                      <label class="tombol-unggah">Unggah gambar
+                        <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="unggahBaris($event, item)" :aria-label="'Unggah surat bukti ' + item.instansi">
+                      </label>
+                    </template>
+                  </div>
+                </td>
+                <td>
+                  <div class="aksi-baris">
+                    <button type="button" class="sekunder kecil-tombol" @click="bukaEdit(item)" :aria-label="'Edit ' + item.instansi">Edit</button>
+                    <button type="button" class="sekunder kecil-tombol" @click="mintaHapus(item)" :aria-label="'Hapus ' + item.instansi">🗑 Hapus</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="tampil.length === 0"><td colspan="7" class="hasil-kosong">Tidak ada data pemakaian yang sesuai.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <app-modal :tampil="itemHapus !== null" judul="Hapus data pemakaian?" teks-ya="Ya, hapus" bahaya
+                 @ya="konfirmasiHapus" @batal="itemHapus = null">
+        <p v-if="itemHapus">Anda akan menghapus pemakaian <strong>{{ itemHapus.ruangan }}</strong> oleh <strong>{{ itemHapus.instansi }}</strong>. Tindakan ini tidak dapat dibatalkan.</p>
+      </app-modal>
+
+      <app-modal :tampil="suratLihat !== null" judul="Surat bukti pemakaian" teks-batal="Tutup" :tombol-ya="false" lebar
+                 @batal="suratLihat = null">
+        <template v-if="suratLihat">
+          <p class="kecil" style="margin:0">{{ suratLihat.ruangan }} · {{ suratLihat.instansi }}</p>
+          <img :src="suratLihat.surat" :alt="'Surat bukti pemakaian ' + suratLihat.ruangan + ' oleh ' + suratLihat.instansi">
+        </template>
+      </app-modal>
+    </div>
+  </script>
+
+  <script src="js/vendor/vue.js"></script>
+  <script src="js/services/api.js"></script>
+  <script src="js/filters.js"></script>
+  <script src="js/components/app-modal.js"></script>
+  <script src="js/components/login-form.js"></script>
+  <script src="js/components/room-form.js"></script>
+  <script src="js/components/room-table.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
