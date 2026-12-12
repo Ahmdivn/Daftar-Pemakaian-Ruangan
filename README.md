@@ -22,6 +22,7 @@ Buka `index.html` langsung di browser. Tidak perlu server karena template dituli
 ```
 index.html            halaman + template komponen
 assets/css/style.css  gaya (dasar dari SITTA + tambahan login/unggah)
+assets/img/           logo Manggala Wanabakti dan favicon
 js/filters.js         filter tanggalIndo
 js/services/api.js    akun, penyimpanan, validasi, pemrosesan gambar
 js/components/        app-modal, login-form, room-form, room-table
