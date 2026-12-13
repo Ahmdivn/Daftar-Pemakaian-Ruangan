@@ -4,3 +4,8 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# Apps Script: akun login & konfigurasi clasp lokal
+gas/Rahasia.js
+.clasp.json
+.clasprc.json

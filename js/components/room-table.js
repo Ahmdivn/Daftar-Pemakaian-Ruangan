@@ -1,12 +1,14 @@
 'use strict';
 
 // <room-table>: daftar pemakaian ruangan + filter, cari, urutkan, tambah, edit, hapus, dan unggah surat bukti.
-// Data berasal dari induk (props); perubahan dikirim balik lewat event.
+// Data berasal dari induk (props); perubahan dikirim balik lewat event
+// ("simpan" dengan callback selesai(ok), dan "hapus").
 Vue.component('room-table', {
   template: '#tpl-room-table',
   props: {
     daftar: { type: Array, required: true },
-    ruanganList: { type: Array, required: true }
+    ruanganList: { type: Array, required: true },
+    memuat: { type: Boolean, default: false }
   },
   data() {
     return {
@@ -16,8 +18,13 @@ Vue.component('room-table', {
       formTerbuka: false,
       itemEdit: null,
       kunciForm: 0,          // berubah tiap form dibuka agar formulir dibuat baru
+      menyimpanForm: false,
       itemHapus: null,       // bukan null = modal hapus tampil
       suratLihat: null,      // bukan null = modal pratinjau gambar tampil
+      gambarPenuh: '',
+      memuatGambar: false,
+      galatGambar: '',
+      barisSibuk: {},        // id -> true selama unggah/hapus surat dari tabel
       galatUnggah: ''
     };
   },
@@ -30,7 +37,7 @@ Vue.component('room-table', {
       return hasil;
     },
     tanpaSurat() {
-      return this.daftar.filter(item => !item.surat).length;
+      return this.daftar.filter(item => !item.suratId).length;
     },
     tersaring() {
       const kata = this.cari.trim().toLowerCase();
@@ -69,14 +76,19 @@ Vue.component('room-table', {
       this.formTerbuka = true;
     },
     tutupForm() {
+      if (this.menyimpanForm) return;
       this.formTerbuka = false;
       this.itemEdit = null;
     },
-    simpan(data) {
-      if (this.itemEdit) this.$emit('ubah', data);
-      else this.$emit('tambah', data);
-      this.tutupForm();
-      this.resetFilter();   // agar data yang baru disimpan tidak tersembunyi oleh filter
+    // Formulir ditutup hanya bila server berhasil menyimpan; bila gagal isinya tetap ada.
+    simpan(muatan) {
+      this.menyimpanForm = true;
+      this.$emit('simpan', muatan, ok => {
+        this.menyimpanForm = false;
+        if (!ok) return;
+        this.tutupForm();
+        this.resetFilter();   // agar data yang baru disimpan tidak tersembunyi oleh filter
+      });
     },
     mintaHapus(item) {
       this.itemHapus = item;
@@ -85,14 +97,40 @@ Vue.component('room-table', {
       this.$emit('hapus', this.itemHapus);
       this.itemHapus = null;
     },
+    async lihatSurat(item) {
+      this.suratLihat = item;
+      this.gambarPenuh = '';
+      this.galatGambar = '';
+      this.memuatGambar = true;
+      try {
+        const data = await SiperuApi.ambilGambar(item.id);
+        if (this.suratLihat === item) this.gambarPenuh = data;
+      } catch (error) {
+        if (this.suratLihat === item) this.galatGambar = error.message;
+      } finally {
+        this.memuatGambar = false;
+      }
+    },
+    tutupSurat() {
+      this.suratLihat = null;
+      this.gambarPenuh = '';
+    },
+    dataItem(item) {
+      return { id: item.id, ruangan: item.ruangan, instansi: item.instansi, telepon: item.telepon, tanggal: item.tanggal };
+    },
     // Unggah langsung dari kolom "Surat Bukti" pada tabel.
     async unggahBaris(event, item) {
       const berkas = event.target.files[0];
       if (!berkas) return;
       this.galatUnggah = '';
       try {
-        const surat = await SiperuApi.bacaGambar(berkas);
-        this.$emit('ubah-surat', { id: item.id, surat: surat });
+        const gambar = await SiperuApi.bacaGambar(berkas);
+        this.$set(this.barisSibuk, item.id, true);
+        this.$emit('simpan', {
+          item: this.dataItem(item),
+          surat: { aksi: 'ganti', data: gambar.data, thumb: gambar.thumb },
+          pesan: h => 'Surat bukti ' + h.instansi + ' berhasil diunggah.'
+        }, () => this.$delete(this.barisSibuk, item.id));
       } catch (error) {
         this.galatUnggah = item.instansi + ': ' + error.message;
       } finally {
@@ -100,7 +138,12 @@ Vue.component('room-table', {
       }
     },
     hapusSuratBaris(item) {
-      this.$emit('ubah-surat', { id: item.id, surat: '' });
+      this.$set(this.barisSibuk, item.id, true);
+      this.$emit('simpan', {
+        item: this.dataItem(item),
+        surat: { aksi: 'hapus' },
+        pesan: h => 'Surat bukti ' + h.instansi + ' dihapus.'
+      }, () => this.$delete(this.barisSibuk, item.id));
     }
   }
 });

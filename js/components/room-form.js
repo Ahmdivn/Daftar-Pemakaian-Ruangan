@@ -6,11 +6,15 @@ Vue.component('room-form', {
   template: '#tpl-room-form',
   props: {
     item: { type: Object, default: null },            // null = tambah baru, objek = edit
-    ruanganList: { type: Array, required: true }
+    ruanganList: { type: Array, required: true },
+    menyimpan: { type: Boolean, default: false }      // true selama induk mengirim ke server
   },
   data() {
+    const awal = this.item ? SiperuApi.salin(this.item) : { ruangan: '', instansi: '', telepon: '', tanggal: SiperuApi.tanggalHariIni() };
     return {
-      form: this.item ? SiperuApi.salin(this.item) : { ruangan: '', instansi: '', telepon: '', tanggal: SiperuApi.tanggalHariIni(), surat: '' },
+      form: { ruangan: awal.ruangan, instansi: awal.instansi, telepon: awal.telepon, tanggal: awal.tanggal },
+      suratBaru: null,        // { data, thumb } bila memilih gambar baru
+      hapusSuratLama: false,
       errors: {},
       memproses: false
     };
@@ -18,6 +22,14 @@ Vue.component('room-form', {
   computed: {
     modeEdit() {
       return this.item !== null;
+    },
+    pratinjau() {
+      if (this.suratBaru) return this.suratBaru.thumb;
+      if (this.item && this.item.suratId && !this.hapusSuratLama) return this.item.thumb || '';
+      return '';
+    },
+    adaSurat() {
+      return Boolean(this.suratBaru) || Boolean(this.item && this.item.suratId && !this.hapusSuratLama);
     }
   },
   mounted() {
@@ -37,15 +49,20 @@ Vue.component('room-form', {
       return Object.keys(salah).length === 0;
     },
     simpan() {
-      if (this.memproses) return;
+      if (this.memproses || this.menyimpan) return;
       if (!this.validasi()) return;
+      let surat = { aksi: 'tetap' };
+      if (this.suratBaru) surat = { aksi: 'ganti', data: this.suratBaru.data, thumb: this.suratBaru.thumb };
+      else if (this.hapusSuratLama) surat = { aksi: 'hapus' };
       this.$emit('simpan', {
-        id: this.item ? this.item.id : SiperuApi.idBaru(),
-        ruangan: this.form.ruangan,
-        instansi: this.form.instansi.trim(),
-        telepon: this.form.telepon.trim().replace(/\s+/g, ' '),
-        tanggal: this.form.tanggal,
-        surat: this.form.surat
+        item: {
+          id: this.item ? this.item.id : '',
+          ruangan: this.form.ruangan,
+          instansi: this.form.instansi.trim(),
+          telepon: this.form.telepon.trim().replace(/\s+/g, ' '),
+          tanggal: this.form.tanggal
+        },
+        surat: surat
       });
     },
     async pilihFile(event) {
@@ -53,7 +70,7 @@ Vue.component('room-form', {
       if (!berkas) return;
       this.memproses = true;
       try {
-        this.form.surat = await SiperuApi.bacaGambar(berkas);
+        this.suratBaru = await SiperuApi.bacaGambar(berkas);
         this.$delete(this.errors, 'surat');
       } catch (error) {
         this.$set(this.errors, 'surat', error.message);
@@ -66,7 +83,8 @@ Vue.component('room-form', {
       this.form.tanggal = SiperuApi.tanggalHariIni();
     },
     hapusSurat() {
-      this.form.surat = '';
+      this.suratBaru = null;
+      if (this.item && this.item.suratId) this.hapusSuratLama = true;
     },
     // Enter menyimpan, kecuali pada tombol dan kolom berkas.
     tekanEnter(event) {

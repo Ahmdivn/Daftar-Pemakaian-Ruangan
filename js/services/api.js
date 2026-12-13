@@ -1,67 +1,93 @@
 'use strict';
 
-// Layanan data SIPERU: akun login, penyimpanan browser, dan pemrosesan gambar.
-// Komponen tidak mengakses storage sendiri, sehingga sumber data mudah diganti (mis. ke API server).
+// Layanan data SIPERU. Data disimpan di Google Sheets (gambar di Google Drive)
+// lewat Web App Google Apps Script (lihat folder gas/). Komponen tidak memanggil server
+// sendiri; semuanya lewat objek ini.
 const SiperuApi = {
-  KUNCI_DATA: 'siperuPemakaianRuangan',
   KUNCI_SESI: 'siperuSesiLogin',
 
   RUANGAN: ['Auditorium', 'Sonokeling', 'Rimbawan 1', 'Rimbawan 2'],
 
-  // Akun contoh untuk tugas (tanpa server, jadi hanya untuk simulasi login).
-  AKUN: [{ username: 'admin', password: 'admin123', nama: 'Administrator' }],
+  _cacheGambar: {},
 
-  // Data awal: satu contoh pemakaian untuk tiap ruangan. Data bersifat contoh.
-  dataAwal() {
-    return [
-      { id: 'r-1', ruangan: 'Auditorium', instansi: 'BEM Fakultas Teknologi Informasi', telepon: '0812-3456-7801', tanggal: '2026-12-15', surat: '' },
-      { id: 'r-2', ruangan: 'Sonokeling', instansi: 'Dinas Pendidikan Kota Bogor', telepon: '0251-8321-045', tanggal: '2026-12-18', surat: '' },
-      { id: 'r-3', ruangan: 'Rimbawan 1', instansi: 'Himpunan Mahasiswa Sistem Informasi', telepon: '0857-2210-4432', tanggal: '2026-12-20', surat: '' },
-      { id: 'r-4', ruangan: 'Rimbawan 2', instansi: 'Koperasi Mahasiswa Mandiri', telepon: '0813-9087-6612', tanggal: '2027-01-05', surat: '' }
-    ];
+  // ---------- Komunikasi server ----------
+  // Content-Type text/plain agar browser tidak mengirim preflight CORS (Apps Script tidak melayaninya).
+  async panggil(aksi, data) {
+    if (!SIPERU_API_URL) throw this._galat('KONFIG', 'Alamat server belum diatur (js/config.js).');
+    const sesi = this.bacaSesi();
+    const isi = Object.assign({ aksi: aksi, token: sesi ? sesi.token : '' }, data || {});
+    let respons;
+    try {
+      respons = await fetch(SIPERU_API_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(isi),
+        redirect: 'follow'
+      });
+    } catch (error) {
+      throw this._galat('JARINGAN', 'Tidak dapat terhubung ke server. Periksa koneksi internet Anda.');
+    }
+    let hasil;
+    try {
+      hasil = await respons.json();
+    } catch (error) {
+      throw this._galat('SERVER', 'Respons server tidak valid (HTTP ' + respons.status + ').');
+    }
+    if (!hasil.ok) throw this._galat(hasil.kode || 'SERVER', hasil.pesan || 'Terjadi kesalahan di server.');
+    return hasil;
+  },
+  _galat(kode, pesan) {
+    const e = new Error(pesan);
+    e.kode = kode;
+    return e;
   },
 
   // ---------- Login ----------
-  cekLogin(username, password) {
-    const akun = this.AKUN.find(a => a.username === String(username).trim() && a.password === password);
-    return akun ? { username: akun.username, nama: akun.nama } : null;
+  async login(username, password) {
+    const hasil = await this.panggil('login', { username: String(username).trim(), password: password });
+    const sesi = { token: hasil.token, username: hasil.pengguna.username, nama: hasil.pengguna.nama };
+    this.simpanSesi(sesi);
+    return sesi;
+  },
+  async logout() {
+    try { await this.panggil('logout'); } catch (error) { /* abaikan */ }
+    this.hapusSesi();
+    this._cacheGambar = {};
   },
   bacaSesi() {
     try {
       const sesi = JSON.parse(sessionStorage.getItem(this.KUNCI_SESI));
-      return sesi && sesi.username ? sesi : null;
+      return sesi && sesi.token ? sesi : null;
     } catch (error) {
       return null;
     }
   },
-  simpanSesi(pengguna) {
-    try { sessionStorage.setItem(this.KUNCI_SESI, JSON.stringify(pengguna)); } catch (error) { /* abaikan */ }
+  simpanSesi(sesi) {
+    try { sessionStorage.setItem(this.KUNCI_SESI, JSON.stringify(sesi)); } catch (error) { /* abaikan */ }
   },
   hapusSesi() {
     try { sessionStorage.removeItem(this.KUNCI_SESI); } catch (error) { /* abaikan */ }
   },
 
   // ---------- Data pemakaian ----------
-  bacaDaftar() {
-    try {
-      const tersimpan = JSON.parse(localStorage.getItem(this.KUNCI_DATA));
-      if (Array.isArray(tersimpan)) return tersimpan;
-    } catch (error) {
-      // Penyimpanan tidak tersedia: pakai data awal.
-    }
-    return this.dataAwal();
+  async daftar() {
+    return (await this.panggil('daftar')).data;
   },
-  // Mengembalikan pesan galat (string) atau '' bila berhasil.
-  simpanDaftar(daftar) {
-    try {
-      localStorage.setItem(this.KUNCI_DATA, JSON.stringify(daftar));
-      return '';
-    } catch (error) {
-      return 'Penyimpanan browser penuh atau tidak tersedia. Perubahan hanya bertahan selama halaman ini terbuka.';
-    }
+  // item: { id?, ruangan, tanggal, instansi, telepon }
+  // surat: { aksi: 'tetap' } | { aksi: 'ganti', data, thumb } | { aksi: 'hapus' }
+  async simpan(item, surat) {
+    const hasil = await this.panggil('simpan', { item: item, surat: surat || { aksi: 'tetap' } });
+    if (item.id) delete this._cacheGambar[item.id];
+    if (surat && surat.aksi === 'ganti') this._cacheGambar[hasil.data.id] = surat.data;
+    return hasil.data;
   },
-  idBaru() {
-    return 'r-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  async hapus(id) {
+    await this.panggil('hapus', { id: id });
+    delete this._cacheGambar[id];
+  },
+  async ambilGambar(id) {
+    if (!this._cacheGambar[id]) this._cacheGambar[id] = (await this.panggil('gambar', { id: id })).data;
+    return this._cacheGambar[id];
   },
   salin(data) {
     return JSON.parse(JSON.stringify(data));
@@ -92,33 +118,41 @@ const SiperuApi = {
   },
 
   // ---------- Gambar ----------
-  // Membaca berkas gambar, lalu memperkecilnya (maks. 1200 px, JPEG) agar muat di penyimpanan browser.
+  // Membaca berkas gambar lalu menghasilkan { data, thumb }:
+  // data  = gambar diperkecil (maks. 1600 px, JPEG) untuk disimpan di Google Drive,
+  // thumb = gambar mini (maks. 240 px) untuk ditampilkan di tabel (disimpan di Sheets).
   bacaGambar(berkas) {
     return new Promise((selesai, gagal) => {
       if (!berkas) return gagal(new Error('Tidak ada berkas yang dipilih.'));
       if (!/^image\/(png|jpe?g|webp|gif)$/i.test(berkas.type)) {
         return gagal(new Error('Berkas harus berupa gambar (JPG, PNG, WEBP, atau GIF).'));
       }
-      if (berkas.size > 5 * 1024 * 1024) return gagal(new Error('Ukuran gambar maksimal 5 MB.'));
+      if (berkas.size > 10 * 1024 * 1024) return gagal(new Error('Ukuran gambar maksimal 10 MB.'));
       const pembaca = new FileReader();
       pembaca.onerror = () => gagal(new Error('Berkas gagal dibaca.'));
       pembaca.onload = () => {
         const gambar = new Image();
         gambar.onerror = () => gagal(new Error('Gambar tidak dapat dibuka. Coba berkas lain.'));
         gambar.onload = () => {
-          const skala = Math.min(1, 1200 / Math.max(gambar.width, gambar.height));
-          const kanvas = document.createElement('canvas');
-          kanvas.width = Math.max(1, Math.round(gambar.width * skala));
-          kanvas.height = Math.max(1, Math.round(gambar.height * skala));
-          const ctx = kanvas.getContext('2d');
-          ctx.fillStyle = '#ffffff';   // latar putih untuk PNG transparan
-          ctx.fillRect(0, 0, kanvas.width, kanvas.height);
-          ctx.drawImage(gambar, 0, 0, kanvas.width, kanvas.height);
-          selesai(kanvas.toDataURL('image/jpeg', 0.78));
+          selesai({
+            data: this._perkecil(gambar, 1600, 0.82),
+            thumb: this._perkecil(gambar, 240, 0.7)
+          });
         };
         gambar.src = pembaca.result;
       };
       pembaca.readAsDataURL(berkas);
     });
+  },
+  _perkecil(gambar, maks, kualitas) {
+    const skala = Math.min(1, maks / Math.max(gambar.width, gambar.height));
+    const kanvas = document.createElement('canvas');
+    kanvas.width = Math.max(1, Math.round(gambar.width * skala));
+    kanvas.height = Math.max(1, Math.round(gambar.height * skala));
+    const ctx = kanvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';   // latar putih untuk PNG transparan
+    ctx.fillRect(0, 0, kanvas.width, kanvas.height);
+    ctx.drawImage(gambar, 0, 0, kanvas.width, kanvas.height);
+    return kanvas.toDataURL('image/jpeg', kualitas);
   }
 };

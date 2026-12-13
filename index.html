@@ -19,6 +19,7 @@
           <span><strong>SIPERU</strong><small>Sistem Pemakaian Ruangan</small></span>
         </div>
         <div class="pengguna" v-if="masuk">
+          <span v-if="sibuk" class="kecil" role="status">Menyimpan…</span>
           <span class="nama-pengguna">{{ pengguna.nama }}</span>
           <button type="button" class="sekunder keluar" @click="keluar">Keluar</button>
         </div>
@@ -46,13 +47,13 @@
         <p class="lead">Catat dan pantau pemakaian Auditorium, Sonokeling, Rimbawan 1, dan Rimbawan 2.</p>
       </div>
       <main>
-        <p v-if="pesanSimpan" class="pesan" role="alert">{{ pesanSimpan }}</p>
-        <room-table :daftar="daftar" :ruangan-list="ruanganList"
-                    @tambah="tambah" @ubah="ubah" @hapus="hapus" @ubah-surat="ubahSurat"></room-table>
+        <p v-if="galatMuat" class="pesan" role="alert">{{ galatMuat }} <button type="button" class="sekunder kecil-tombol" @click="muat">Coba lagi</button></p>
+        <room-table :daftar="daftar" :ruangan-list="ruanganList" :memuat="memuat"
+                    @simpan="simpan" @hapus="hapus"></room-table>
       </main>
     </template>
 
-    <p v-if="pesan" class="pesan sukses toast" role="status">{{ pesan }}</p>
+    <p v-if="pesan" :class="['pesan', 'toast', { sukses: !pesanGalat }]" :role="pesanGalat ? 'alert' : 'status'">{{ pesan }}</p>
     <footer class="kaki"><p>SIPERU ·  Sekertariat Manggala Wanabakti.</p></footer>
   </div>
 
@@ -85,9 +86,8 @@
         <label class="label-checkbox"><input type="checkbox" v-model="lihat"> Tampilkan kata sandi</label>
 
         <p v-if="galat" class="pesan" role="alert" style="margin-top:16px">{{ galat }}</p>
-        <button type="submit" class="tombol-penuh">Masuk</button>
+        <button type="submit" class="tombol-penuh" :disabled="memproses">{{ memproses ? 'Memeriksa…' : 'Masuk' }}</button>
       </form>
-      <p class="akun-contoh">Akun contoh: nama pengguna <code>admin</code>, kata sandi <code>admin123</code></p>
     </section>
   </script>
 
@@ -124,18 +124,18 @@
           <div class="kolom-penuh">
             <label for="f-surat">Surat bukti pemakaian ruangan (gambar, opsional)</label>
             <input id="f-surat" type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="pilihFile" :aria-invalid="Boolean(errors.surat)">
-            <small class="kecil">Format JPG, PNG, WEBP, atau GIF, maksimal 5 MB. Gambar otomatis diperkecil agar muat di penyimpanan browser. Bisa juga diunggah nanti dari tabel.</small>
+            <small class="kecil">Format JPG, PNG, WEBP, atau GIF, maksimal 10 MB. Gambar otomatis diperkecil lalu disimpan di Google Drive. Bisa juga diunggah nanti dari tabel.</small>
             <small class="error" v-text="errors.surat"></small>
-            <div class="pratinjau" v-if="form.surat">
-              <img :src="form.surat" alt="Pratinjau surat bukti pemakaian ruangan">
+            <div class="pratinjau" v-if="adaSurat">
+              <img v-if="pratinjau" :src="pratinjau" alt="Pratinjau surat bukti pemakaian ruangan">
               <button type="button" class="sekunder kecil-tombol" @click="hapusSurat">Hapus gambar</button>
             </div>
           </div>
         </div>
         <p v-if="Object.keys(errors).length" class="pesan" role="alert" style="margin-top:16px">Periksa kolom yang ditandai sebelum menyimpan.</p>
         <div class="baris-tombol">
-          <button type="submit" :disabled="memproses">{{ modeEdit ? 'Simpan perubahan' : 'Simpan pemakaian' }}</button>
-          <button type="button" class="sekunder" @click="$emit('batal')">Batal</button>
+          <button type="submit" :disabled="memproses || menyimpan">{{ menyimpan ? 'Menyimpan…' : (modeEdit ? 'Simpan perubahan' : 'Simpan pemakaian') }}</button>
+          <button type="button" class="sekunder" :disabled="menyimpan" @click="$emit('batal')">Batal</button>
         </div>
       </form>
     </section>
@@ -156,6 +156,7 @@
             <p style="margin:0">Cari, saring, dan urutkan data pemakaian ruangan.</p>
           </div>
           <div class="baris-tombol" style="margin:0">
+            <button type="button" class="sekunder" :disabled="memuat" @click="$root.muat()">{{ memuat ? 'Memuat…' : '↻ Muat ulang' }}</button>
             <button type="button" class="sekunder" @click="resetFilter">Reset filter</button>
             <button type="button" class="tombol-aksen" @click="bukaTambah">+ Tambah pemakaian</button>
           </div>
@@ -185,7 +186,7 @@
       </section>
 
       <!-- :key membuat formulir dibuat baru setiap dibuka, sehingga isinya selalu segar. -->
-      <room-form v-if="formTerbuka" :key="kunciForm" :item="itemEdit" :ruangan-list="ruanganList"
+      <room-form v-if="formTerbuka" :key="kunciForm" :item="itemEdit" :ruangan-list="ruanganList" :menyimpan="menyimpanForm"
                  @simpan="simpan" @batal="tutupForm"></room-form>
 
       <section class="kotak" aria-label="Tabel pemakaian ruangan">
@@ -208,9 +209,11 @@
                 <td>{{ item.telepon }}</td>
                 <td>
                   <div class="sel-surat">
-                    <template v-if="item.surat">
-                      <button type="button" class="thumb-btn" @click="suratLihat = item" :aria-label="'Lihat surat bukti ' + item.instansi">
-                        <img class="thumb" :src="item.surat" :alt="'Surat bukti pemakaian ' + item.ruangan + ' oleh ' + item.instansi">
+                    <span v-if="barisSibuk[item.id]" class="kecil" role="status">Memproses…</span>
+                    <template v-else-if="item.suratId">
+                      <button type="button" class="thumb-btn" @click="lihatSurat(item)" :aria-label="'Lihat surat bukti ' + item.instansi">
+                        <img v-if="item.thumb" class="thumb" :src="item.thumb" :alt="'Surat bukti pemakaian ' + item.ruangan + ' oleh ' + item.instansi">
+                        <span v-else class="kecil">Lihat</span>
                       </button>
                       <label class="tombol-unggah">Ganti
                         <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="unggahBaris($event, item)" :aria-label="'Ganti surat bukti ' + item.instansi">
@@ -232,7 +235,8 @@
                   </div>
                 </td>
               </tr>
-              <tr v-if="tampil.length === 0"><td colspan="7" class="hasil-kosong">Tidak ada data pemakaian yang sesuai.</td></tr>
+              <tr v-if="memuat && daftar.length === 0"><td colspan="7" class="hasil-kosong">Memuat data dari Google Sheets…</td></tr>
+              <tr v-else-if="tampil.length === 0"><td colspan="7" class="hasil-kosong">{{ daftar.length ? 'Tidak ada data pemakaian yang sesuai.' : 'Belum ada data pemakaian. Klik “+ Tambah pemakaian” untuk mulai.' }}</td></tr>
             </tbody>
           </table>
         </div>
@@ -244,16 +248,18 @@
       </app-modal>
 
       <app-modal :tampil="suratLihat !== null" judul="Surat bukti pemakaian" teks-batal="Tutup" :tombol-ya="false" lebar
-                 @batal="suratLihat = null">
+                 @batal="tutupSurat">
         <template v-if="suratLihat">
-          <p class="kecil" style="margin:0">{{ suratLihat.ruangan }} · {{ suratLihat.instansi }}</p>
-          <img :src="suratLihat.surat" :alt="'Surat bukti pemakaian ' + suratLihat.ruangan + ' oleh ' + suratLihat.instansi">
+          <p class="kecil" style="margin:0">{{ suratLihat.ruangan }} · {{ suratLihat.instansi }}<span v-if="memuatGambar"> · memuat gambar asli…</span></p>
+          <p v-if="galatGambar" class="pesan" role="alert">{{ galatGambar }}</p>
+          <img :src="gambarPenuh || suratLihat.thumb" :alt="'Surat bukti pemakaian ' + suratLihat.ruangan + ' oleh ' + suratLihat.instansi">
         </template>
       </app-modal>
     </div>
   </script>
 
   <script src="js/vendor/vue.js"></script>
+  <script src="js/config.js"></script>
   <script src="js/services/api.js"></script>
   <script src="js/filters.js"></script>
   <script src="js/components/app-modal.js"></script>
