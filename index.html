@@ -29,8 +29,8 @@
     <div v-if="!masuk" class="login-grid">
       <div class="login-intro">
         <span class="eyebrow">Selamat datang</span>
-        <h1>Kelola pemakaian ruangan dengan rapi.</h1>
-        <p class="lead">Catat instansi pemakai, nomor telepon, dan surat bukti pemakaian untuk setiap ruangan dalam satu daftar.</p>
+        <h1>Sistem Pengelolaan Ruangan</h1>
+        <p class="lead">Mencatat daftar pemakaian ruangan ~ Sekertariat Manggala Wanabakti.</p>
         <ul class="chip-ruangan" aria-label="Ruangan yang dikelola">
           <li v-for="r in ruanganList" :key="r">{{ r }}</li>
         </ul>
@@ -53,7 +53,7 @@
     </template>
 
     <p v-if="pesan" class="pesan sukses toast" role="status">{{ pesan }}</p>
-    <footer class="kaki"><p>SIPERU · Tugas 3 Pemrograman Berbasis Web · Vue.js dengan Component dan Template. Data bersifat contoh dan disimpan di browser.</p></footer>
+    <footer class="kaki"><p>SIPERU ·  Sekertariat Manggala Wanabakti.</p></footer>
   </div>
 
   <!-- ================= Template komponen ================= -->
