@@ -137,7 +137,9 @@ textarea { resize: vertical; }
 input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="true"] { border-color: var(--merah); background: #fffafa; }
 input[readonly] { background: var(--kertas); color: var(--tinta-2); font-weight: 600; }
 select:disabled { opacity: .55; cursor: not-allowed; }
-.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin-top: 18px; }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 16px; margin-top: 18px; align-items: end; }
+.filter-grid label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.filter-grid input, .filter-grid select { height: 46px; padding-top: 0; padding-bottom: 0; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; margin-top: 8px; }
 .error { display: block; color: var(--merah); font-size: 13px; margin-top: 5px; font-weight: 600; }
 .error:empty { display: none; }
