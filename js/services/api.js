@@ -45,9 +45,31 @@ const SiperuApi = {
   // ---------- Login ----------
   async login(username, password) {
     const hasil = await this.panggil('login', { username: String(username).trim(), password: password });
-    const sesi = { token: hasil.token, username: hasil.pengguna.username, nama: hasil.pengguna.nama };
+    const sesi = { token: hasil.token, username: hasil.pengguna.username, nama: hasil.pengguna.nama, peran: hasil.pengguna.peran };
     this.simpanSesi(sesi);
     return sesi;
+  },
+  // Memeriksa sesi ke server (peran/nama terbaru); memperbarui sessionStorage.
+  async cekSesi() {
+    const hasil = await this.panggil('sesi');
+    const sesi = Object.assign({}, this.bacaSesi(), { nama: hasil.pengguna.nama, peran: hasil.pengguna.peran });
+    this.simpanSesi(sesi);
+    return sesi;
+  },
+  async gantiSandi(lama, baru) {
+    await this.panggil('gantiSandi', { lama: lama, baru: baru });
+  },
+
+  // ---------- Kelola akun (khusus admin) ----------
+  async akunDaftar() {
+    return (await this.panggil('akunDaftar')).data;
+  },
+  // akun: { baru, username, nama, peran, password? }
+  async akunSimpan(akun) {
+    return (await this.panggil('akunSimpan', akun)).data;
+  },
+  async akunHapus(username) {
+    await this.panggil('akunHapus', { username: username });
   },
   async logout() {
     try { await this.panggil('logout'); } catch (error) { /* abaikan */ }

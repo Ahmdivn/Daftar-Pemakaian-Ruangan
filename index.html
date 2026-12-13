@@ -21,7 +21,9 @@
         <div class="pengguna" v-if="masuk">
           <span v-if="sibuk" class="kecil" role="status">Menyimpan…</span>
           <span class="nama-pengguna">{{ pengguna.nama }}</span>
-          <button type="button" class="sekunder keluar" @click="keluar">Keluar</button>
+          <button v-if="admin" type="button" class="sekunder kecil-tombol keluar" @click="halaman = halaman === 'akun' ? 'data' : 'akun'">{{ halaman === 'akun' ? 'Daftar ruangan' : 'Akun' }}</button>
+          <button type="button" class="sekunder kecil-tombol keluar" @click="tampilGantiSandi = true">Ganti sandi</button>
+          <button type="button" class="sekunder kecil-tombol keluar" @click="keluar">Keluar</button>
         </div>
       </div>
     </header>
@@ -40,6 +42,17 @@
     </div>
 
     <!-- ========== Halaman utama (setelah login) ========== -->
+    <template v-else-if="halaman === 'akun' && admin">
+      <div class="hero kecil-hero">
+        <span class="eyebrow">Admin</span>
+        <h1 style="margin-bottom:6px">Kelola Akun</h1>
+        <p class="lead">Tambah pengguna, atur peran, reset kata sandi, atau cabut akses.</p>
+      </div>
+      <main>
+        <akun-panel :pengguna="pengguna" @info="info" @galat="galatAkun"></akun-panel>
+      </main>
+    </template>
+
     <template v-else>
       <div class="hero kecil-hero">
         <span class="eyebrow">Pemakaian Ruangan</span>
@@ -52,6 +65,8 @@
                     @simpan="simpan" @hapus="hapus"></room-table>
       </main>
     </template>
+
+    <ganti-sandi v-if="masuk && tampilGantiSandi" @tutup="tampilGantiSandi = false" @selesai="selesaiGantiSandi" @galat="tanganiGalat"></ganti-sandi>
 
     <p v-if="pesan" :class="['pesan', 'toast', { sukses: !pesanGalat }]" :role="pesanGalat ? 'alert' : 'status'">{{ pesan }}</p>
     <footer class="kaki"><p>SIPERU ·  Sekertariat Manggala Wanabakti.</p></footer>
@@ -258,6 +273,118 @@
     </div>
   </script>
 
+  <script type="text/x-template" id="tpl-akun-panel">
+    <div class="halaman">
+      <section class="kotak">
+        <div class="bagian-atas">
+          <div>
+            <h2>Daftar Akun</h2>
+            <p style="margin:0">Admin dapat mengelola akun. Pengguna hanya dapat mengelola data pemakaian ruangan.</p>
+          </div>
+          <div class="baris-tombol" style="margin:0">
+            <button type="button" class="sekunder" :disabled="memuat" @click="muat">{{ memuat ? 'Memuat…' : '↻ Muat ulang' }}</button>
+            <button type="button" class="tombol-aksen" @click="bukaTambah">+ Tambah akun</button>
+          </div>
+        </div>
+        <p v-if="galatMuat" class="pesan" role="alert">{{ galatMuat }}</p>
+      </section>
+
+      <section v-if="formTerbuka" class="kotak" aria-labelledby="judul-form-akun">
+        <h2 id="judul-form-akun">{{ modeBaru ? 'Tambah Akun' : 'Edit Akun ' + form.username }}</h2>
+        <form @submit.prevent="simpan" @keydown.esc="tutupForm" novalidate>
+          <div class="form-grid">
+            <div v-if="modeBaru">
+              <label for="a-username">Username *</label>
+              <input id="a-username" ref="username" v-model="form.username" maxlength="30" autocomplete="off" :aria-invalid="Boolean(errors.username)">
+              <small class="error" v-text="errors.username"></small>
+            </div>
+            <div>
+              <label for="a-nama">Nama lengkap *</label>
+              <input id="a-nama" ref="nama" v-model="form.nama" maxlength="80" :aria-invalid="Boolean(errors.nama)">
+              <small class="error" v-text="errors.nama"></small>
+            </div>
+            <div>
+              <label for="a-peran">Peran *</label>
+              <select id="a-peran" v-model="form.peran" :disabled="!modeBaru && diriSendiri(form)">
+                <option value="pengguna">Pengguna</option>
+                <option value="admin">Admin</option>
+              </select>
+              <small v-if="!modeBaru && diriSendiri(form)" class="kecil">Peran akun Anda sendiri tidak dapat diubah.</small>
+            </div>
+            <div>
+              <label for="a-sandi">{{ modeBaru ? 'Kata sandi awal *' : 'Reset kata sandi (kosongkan bila tidak diubah)' }}</label>
+              <input id="a-sandi" v-model="form.password" :type="lihat ? 'text' : 'password'" autocomplete="new-password" :aria-invalid="Boolean(errors.password)">
+              <small class="error" v-text="errors.password"></small>
+              <label class="label-checkbox"><input type="checkbox" v-model="lihat"> Tampilkan kata sandi</label>
+            </div>
+          </div>
+          <p class="kecil">Minimal 8 karakter. Berikan kata sandi ini kepada pemilik akun, lalu minta ia menggantinya lewat menu “Ganti sandi”.</p>
+          <p v-if="galatForm" class="pesan" role="alert">{{ galatForm }}</p>
+          <div class="baris-tombol">
+            <button type="submit" :disabled="menyimpan">{{ menyimpan ? 'Menyimpan…' : (modeBaru ? 'Buat akun' : 'Simpan perubahan') }}</button>
+            <button type="button" class="sekunder" :disabled="menyimpan" @click="tutupForm">Batal</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="kotak" aria-label="Tabel akun">
+        <div class="tabel-scroll" tabindex="0" role="region" aria-label="Tabel akun dapat digeser">
+          <table class="tabel-ruang">
+            <caption>Daftar akun</caption>
+            <thead>
+              <tr><th scope="col">No</th><th scope="col">Username</th><th scope="col">Nama</th><th scope="col">Peran</th><th scope="col">Aksi</th></tr>
+            </thead>
+            <tbody>
+              <tr v-for="(a, i) in akun" :key="a.username">
+                <td>{{ i + 1 }}</td>
+                <td>{{ a.username }}<span v-if="diriSendiri(a)" class="kecil"> (Anda)</span></td>
+                <td>{{ a.nama }}</td>
+                <td>{{ a.peran === 'admin' ? 'Admin' : 'Pengguna' }}</td>
+                <td>
+                  <div class="aksi-baris">
+                    <button type="button" class="sekunder kecil-tombol" @click="bukaEdit(a)" :aria-label="'Edit akun ' + a.username">Edit / reset sandi</button>
+                    <button v-if="!diriSendiri(a)" type="button" class="sekunder kecil-tombol" @click="akunHapus = a" :aria-label="'Hapus akun ' + a.username">🗑 Hapus</button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="memuat && akun.length === 0"><td colspan="5" class="hasil-kosong">Memuat akun…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <app-modal :tampil="akunHapus !== null" judul="Hapus akun?" :teks-ya="menghapus ? 'Menghapus…' : 'Ya, hapus'" bahaya
+                 @ya="konfirmasiHapus" @batal="akunHapus = null">
+        <p v-if="akunHapus">Akun <strong>{{ akunHapus.username }}</strong> ({{ akunHapus.nama }}) tidak akan bisa masuk lagi. Data pemakaian yang sudah dicatat tidak ikut terhapus.</p>
+      </app-modal>
+    </div>
+  </script>
+
+  <script type="text/x-template" id="tpl-ganti-sandi">
+    <div class="modal-latar" @click.self="tutup">
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="judul-ganti-sandi">
+        <h3 id="judul-ganti-sandi">Ganti kata sandi</h3>
+        <form @submit.prevent="simpan" novalidate>
+          <label for="g-lama">Kata sandi lama</label>
+          <input id="g-lama" ref="lama" v-model="lama" :type="lihat ? 'text' : 'password'" autocomplete="current-password" :aria-invalid="Boolean(errors.lama)">
+          <small class="error" v-text="errors.lama"></small>
+          <label for="g-baru">Kata sandi baru (minimal 8 karakter)</label>
+          <input id="g-baru" v-model="baru" :type="lihat ? 'text' : 'password'" autocomplete="new-password" :aria-invalid="Boolean(errors.baru)">
+          <small class="error" v-text="errors.baru"></small>
+          <label for="g-ulang">Ulangi kata sandi baru</label>
+          <input id="g-ulang" v-model="ulang" :type="lihat ? 'text' : 'password'" autocomplete="new-password" :aria-invalid="Boolean(errors.ulang)">
+          <small class="error" v-text="errors.ulang"></small>
+          <label class="label-checkbox"><input type="checkbox" v-model="lihat"> Tampilkan kata sandi</label>
+          <p v-if="galat" class="pesan" role="alert">{{ galat }}</p>
+          <div class="baris-tombol">
+            <button type="submit" :disabled="menyimpan">{{ menyimpan ? 'Menyimpan…' : 'Simpan' }}</button>
+            <button type="button" class="sekunder" :disabled="menyimpan" @click="tutup">Batal</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </script>
+
   <script src="js/vendor/vue.js"></script>
   <script src="js/config.js"></script>
   <script src="js/services/api.js"></script>
@@ -266,6 +393,8 @@
   <script src="js/components/login-form.js"></script>
   <script src="js/components/room-form.js"></script>
   <script src="js/components/room-table.js"></script>
+  <script src="js/components/akun-panel.js"></script>
+  <script src="js/components/ganti-sandi.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

@@ -9,14 +9,18 @@ Buka `index.html` di browser, atau lewat GitHub Pages (branch `gh-pages`).
 Perlu koneksi internet karena data diambil dari Google Sheets.
 
 ## Login & akun
-Akun dikelola di sheet **Akun** pada spreadsheet "SIPERU Database"
-(kolom `username | nama | password | salt | hash`), dan diperiksa di server (Apps Script).
-- **Tambah akun:** isi `username`, `nama`, dan `password` pada baris baru.
-- **Reset sandi:** ketik sandi baru di kolom `password` (sesi akun itu langsung berakhir).
-- **Cabut akses:** hapus barisnya.
+Akun disimpan di sheet **Akun** pada spreadsheet "SIPERU Database"
+(kolom `username | nama | password | salt | hash | peran`) dan diperiksa di server (Apps Script).
 
-Saat sandi dari kolom `password` dipakai login pertama kali, script menggantinya dengan
-`salt` + `hash` (SHA-256) dan mengosongkan kolom `password`. Jangan ubah kolom `salt`/`hash` manual.
+**Dari aplikasi (disarankan):**
+- Admin: menu **Akun** di kanan atas untuk menambah akun, mengubah nama/peran, mereset sandi, dan menghapus akun.
+- Semua pengguna: menu **Ganti sandi**.
+- Peran `admin` boleh mengelola akun; peran `pengguna` hanya mengelola data pemakaian.
+- Admin tidak bisa menghapus atau menurunkan peran akunnya sendiri, sehingga selalu ada minimal satu admin.
+
+**Langsung di sheet (cadangan):** ketik sandi di kolom `password`; saat dipakai login pertama kali,
+script menggantinya dengan `salt` + `hash` (SHA-256) dan mengosongkan kolom itu. Kolom `peran` kosong = pengguna.
+Menghapus baris atau mereset sandi langsung mengakhiri sesi akun itu. Jangan ubah `salt`/`hash` manual.
 
 ## Fitur
 - Login dengan sesi berbatas waktu (6 jam), tombol Keluar
@@ -33,7 +37,7 @@ assets/img/           logo Manggala Wanabakti dan favicon
 js/config.js          alamat Web App Apps Script
 js/filters.js         filter tanggalIndo
 js/services/api.js    komunikasi server, validasi, pemrosesan gambar
-js/components/        app-modal, login-form, room-form, room-table
+js/components/        app-modal, login-form, room-form, room-table, akun-panel, ganti-sandi
 js/app.js             root Vue (status login dan data)
 gas/Code.js           backend Apps Script (Sheets + Drive + sesi login)
 gas/appsscript.json   manifest Apps Script (Web App, izin)

@@ -12,6 +12,8 @@ new Vue({
       pengguna: sesi,
       ruanganList: SiperuApi.RUANGAN,
       daftar: [],
+      halaman: 'data',               // 'data' | 'akun' (khusus admin)
+      tampilGantiSandi: false,
       memuat: false,
       sibuk: 0,                      // jumlah permintaan simpan/hapus yang sedang berjalan
       galatMuat: '',
@@ -20,8 +22,20 @@ new Vue({
       waktuPesan: null
     };
   },
+  computed: {
+    admin() {
+      return Boolean(this.pengguna && this.pengguna.peran === 'admin');
+    }
+  },
   created() {
-    if (this.masuk) this.muat();
+    if (this.masuk) {
+      this.muat();
+      // Perbarui nama & peran dari server (bisa berubah sejak login).
+      SiperuApi.cekSesi().then(sesi => {
+        this.pengguna = sesi;
+        if (!this.admin && this.halaman === 'akun') this.halaman = 'data';
+      }).catch(error => { if (error.kode === 'SESI') this.tanganiGalat(error); });
+    }
   },
   methods: {
     info(teks, galat) {
@@ -52,6 +66,20 @@ new Vue({
       this.masuk = false;
       this.pengguna = null;
       this.daftar = [];
+      this.halaman = 'data';
+      this.tampilGantiSandi = false;
+    },
+    selesaiGantiSandi() {
+      this.tampilGantiSandi = false;
+      this.info('Kata sandi berhasil diganti.');
+    },
+    galatAkun(error) {
+      // Peran dicabut saat sedang membuka halaman akun -> kembali ke data.
+      if (error.kode === 'AKSES') {
+        this.halaman = 'data';
+        if (this.pengguna) this.pengguna = Object.assign({}, this.pengguna, { peran: 'pengguna' });
+      }
+      this.tanganiGalat(error);
     },
     // ----- Data pemakaian -----
     async muat() {

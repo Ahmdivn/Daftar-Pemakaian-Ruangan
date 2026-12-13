@@ -306,7 +306,7 @@ button.kecil-tombol { padding: 6px 14px; font-size: 13px; }
 
 /* 16. Tambahan SIPERU: login, tabel pemakaian ruangan, unggah gambar */
 .sr-hanya { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.pengguna { display: flex; align-items: center; gap: 12px; }
+.pengguna { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .pengguna .nama-pengguna { font-size: 14px; font-weight: 600; color: var(--tinta-2); }
 button.kecil-tombol.keluar { padding: 8px 18px; font-size: 14px; }
 

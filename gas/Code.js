@@ -6,15 +6,17 @@
  * Gambar   : folder Google Drive privat "SIPERU - Surat Bukti".
  * Akses    : Web App; setiap permintaan (kecuali login) wajib membawa token sesi.
  *
- * Akun    : sheet "Akun" (username | nama | password | salt | hash).
- *           Menambah akun / reset sandi: isi kolom "password". Saat login pertama kali dengan sandi itu,
- *           script menggantinya dengan salt + hash (SHA-256) dan mengosongkan kolom password.
- *           Menghapus baris = mencabut akses (sesi yang aktif ikut berakhir).
+ * Akun    : sheet "Akun" (username | nama | password | salt | hash | peran).
+ *           Dikelola admin dari menu "Akun" di aplikasi. Bisa juga langsung di sheet: ketik sandi di kolom
+ *           "password"; saat login pertama kali script menggantinya dengan salt + hash (SHA-256).
+ *           peran: "admin" (boleh kelola akun) atau "pengguna". Menghapus baris = mencabut akses.
  */
 
 const NAMA_SHEET = 'Pemakaian';
 const SHEET_AKUN = 'Akun';
-const KOLOM_AKUN = ['username', 'nama', 'password', 'salt', 'hash'];
+const KOLOM_AKUN = ['username', 'nama', 'password', 'salt', 'hash', 'peran'];
+const PERAN = ['admin', 'pengguna'];
+const MIN_SANDI = 8;
 const KOLOM = ['id', 'ruangan', 'tanggal', 'instansi', 'telepon', 'suratId', 'thumb', 'dibuat', 'diubah'];
 const RUANGAN = ['Auditorium', 'Sonokeling', 'Rimbawan 1', 'Rimbawan 2'];
 const NAMA_FOLDER = 'SIPERU - Surat Bukti';
@@ -42,6 +44,10 @@ function doPost(e) {
       case 'simpan': return jsonKeluar({ ok: true, data: denganKunci_(() => simpan_(masukan)) });
       case 'hapus':  return jsonKeluar({ ok: true, data: denganKunci_(() => hapus_(masukan.id)) });
       case 'gambar': return jsonKeluar({ ok: true, data: gambar_(masukan.id) });
+      case 'gantiSandi': return jsonKeluar({ ok: true, data: denganKunci_(() => gantiSandi_(sesi, masukan)) });
+      case 'akunDaftar': wajibAdmin_(sesi); return jsonKeluar({ ok: true, data: akunDaftar_() });
+      case 'akunSimpan': wajibAdmin_(sesi); return jsonKeluar({ ok: true, data: denganKunci_(() => akunSimpan_(sesi, masukan)) });
+      case 'akunHapus':  wajibAdmin_(sesi); return jsonKeluar({ ok: true, data: denganKunci_(() => akunHapus_(sesi, masukan.username)) });
       case 'logout':
         CacheService.getScriptCache().remove('sesi_' + masukan.token);
         return jsonKeluar({ ok: true });
@@ -81,8 +87,8 @@ function login_(m) {
     throw galat_('LOGIN', 'Nama pengguna atau kata sandi salah.');
   }
   const token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
-  const pengguna = { username: akun.username, nama: akun.nama || akun.username };
-  cache.put('sesi_' + token, JSON.stringify(Object.assign({ versi: akun.hash }, pengguna)), UMUR_SESI);
+  const pengguna = { username: akun.username, nama: akun.nama || akun.username, peran: akun.peran };
+  cache.put('sesi_' + token, JSON.stringify({ username: akun.username, versi: akun.hash }), UMUR_SESI);
   return { ok: true, token: token, pengguna: pengguna };
 }
 
@@ -97,25 +103,99 @@ function cekSesi_(token) {
     CacheService.getScriptCache().remove('sesi_' + token);
     throw galat_('SESI', 'Akses akun telah berubah. Silakan masuk kembali.');
   }
-  return { username: sesi.username, nama: akun.nama || sesi.username };
+  return { username: akun.username, nama: akun.nama || akun.username, peran: akun.peran, token: token };
 }
 
-// ---------------- Sheet Akun ----------------
+function wajibAdmin_(sesi) {
+  if (sesi.peran !== 'admin') throw galat_('AKSES', 'Hanya admin yang boleh mengelola akun.');
+}
+
+// ---------------- Kelola akun ----------------
+
+function semuaAkun_() {
+  const sheet = ambilSheetAkun_();
+  const n = sheet.getLastRow() - 1;
+  if (n < 1) return [];
+  return sheet.getRange(2, 1, n, KOLOM_AKUN.length).getDisplayValues()
+    .map((r, i) => ({
+      baris: i + 2, username: r[0].trim(), nama: r[1].trim(), password: r[2], salt: r[3], hash: r[4],
+      peran: r[5].trim().toLowerCase() === 'admin' ? 'admin' : 'pengguna'
+    }))
+    .filter(a => a.username);
+}
 
 function cariAkun_(username) {
   username = String(username || '').trim().toLowerCase();
   if (!username) return null;
+  return semuaAkun_().find(a => a.username.toLowerCase() === username) || null;
+}
+
+function akunDaftar_() {
+  return semuaAkun_().map(a => ({ username: a.username, nama: a.nama, peran: a.peran }));
+}
+
+// m: { baru: true|false, username, nama, peran, password? } (password wajib untuk akun baru)
+function akunSimpan_(sesi, m) {
+  const username = String(m.username || '').trim();
+  const nama = String(m.nama || '').trim();
+  const peran = PERAN.indexOf(m.peran) === -1 ? 'pengguna' : m.peran;
+  const sandi = String(m.password || '');
+  if (!/^[A-Za-z0-9._-]{3,30}$/.test(username)) throw galat_('VALIDASI', 'Username 3–30 karakter: huruf, angka, titik, garis bawah, atau tanda minus.');
+  if (!nama || nama.length > 80) throw galat_('VALIDASI', 'Nama wajib diisi (maks. 80 karakter).');
+  if (sandi) validasiSandi_(sandi);
+
   const sheet = ambilSheetAkun_();
-  const n = sheet.getLastRow() - 1;
-  if (n < 1) return null;
-  const data = sheet.getRange(2, 1, n, KOLOM_AKUN.length).getDisplayValues();
-  for (let i = 0; i < data.length; i++) {
-    if (data[i][0].trim().toLowerCase() === username) {
-      return { baris: i + 2, username: data[i][0].trim(), nama: data[i][1].trim(), password: data[i][2], salt: data[i][3], hash: data[i][4] };
+  const akun = cariAkun_(username);
+  if (m.baru) {
+    if (akun) throw galat_('VALIDASI', 'Username "' + username + '" sudah dipakai.');
+    if (!sandi) throw galat_('VALIDASI', 'Kata sandi awal wajib diisi.');
+    const salt = Utilities.getUuid().replace(/-/g, '');
+    sheet.appendRow([teksAman_(username), teksAman_(nama), '', salt, hashSandi_(salt, sandi), peran]);
+  } else {
+    if (!akun) throw galat_('TIDAK_ADA', 'Akun tidak ditemukan.');
+    if (akun.username.toLowerCase() === sesi.username.toLowerCase() && peran !== 'admin') {
+      throw galat_('VALIDASI', 'Anda tidak bisa menurunkan peran akun Anda sendiri.');
+    }
+    sheet.getRange(akun.baris, 2).setValue(teksAman_(nama));
+    sheet.getRange(akun.baris, 6).setValue(peran);
+    if (sandi) {
+      const salt = Utilities.getUuid().replace(/-/g, '');
+      sheet.getRange(akun.baris, 3, 1, 3).setValues([['', salt, hashSandi_(salt, sandi)]]);
     }
   }
-  return null;
+  return { username: username, nama: nama, peran: peran };
 }
+
+function akunHapus_(sesi, username) {
+  const akun = cariAkun_(username);
+  if (!akun) throw galat_('TIDAK_ADA', 'Akun tidak ditemukan.');
+  if (akun.username.toLowerCase() === sesi.username.toLowerCase()) throw galat_('VALIDASI', 'Anda tidak bisa menghapus akun Anda sendiri.');
+  ambilSheetAkun_().deleteRow(akun.baris);
+  return { username: akun.username };
+}
+
+// Pengguna mengganti sandinya sendiri. Sesi saat ini tetap berlaku; sesi lain akun itu berakhir.
+function gantiSandi_(sesi, m) {
+  const akun = cariAkun_(sesi.username);
+  const lama = String(m.lama || '');
+  const baru = String(m.baru || '');
+  const lamaCocok = akun.password ? akun.password === lama : hashSandi_(akun.salt, lama) === akun.hash;
+  if (!lamaCocok) throw galat_('VALIDASI', 'Kata sandi lama salah.');
+  validasiSandi_(baru);
+  const hash = simpanHashAkun_(akun.baris, baru);
+  CacheService.getScriptCache().put('sesi_' + sesi.token, JSON.stringify({ username: akun.username, versi: hash }), UMUR_SESI);
+  return { ok: true };
+}
+
+function validasiSandi_(sandi) {
+  if (sandi.length < MIN_SANDI || sandi.length > 100) throw galat_('VALIDASI', 'Kata sandi minimal ' + MIN_SANDI + ' karakter.');
+}
+
+function teksAman_(v) {
+  return /^[=+\-@]/.test(v) ? "'" + v : v;
+}
+
+// ---------------- Sheet Akun ----------------
 
 function simpanHashAkun_(baris, sandi) {
   const salt = Utilities.getUuid().replace(/-/g, '');
@@ -127,19 +207,24 @@ function simpanHashAkun_(baris, sandi) {
 function ambilSheetAkun_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(SHEET_AKUN);
-  if (sheet) return sheet;
-  sheet = ss.insertSheet(SHEET_AKUN);
-  sheet.getRange(1, 1, sheet.getMaxRows(), KOLOM_AKUN.length).setNumberFormat('@');
-  sheet.getRange(1, 1, 1, KOLOM_AKUN.length).setValues([KOLOM_AKUN]).setFontWeight('bold').setBackground('#1f3a5f').setFontColor('#ffffff');
-  sheet.setFrozenRows(1);
-  sheet.getRange('C1').setNote('Tambah akun / reset sandi: ketik sandi di kolom ini. Saat dipakai login pertama kali, ' +
-    'sandi otomatis diganti dengan salt + hash dan kolom ini dikosongkan. Hapus baris untuk mencabut akses.');
-  sheet.setColumnWidths(1, 3, 160);
-  sheet.setColumnWidths(4, 2, 120);
-  // Migrasi sekali: akun lama dari Rahasia.js (versi awal), bila file itu masih ada di proyek.
-  if (typeof AKUN_SIPERU !== 'undefined') {
-    const awal = AKUN_SIPERU.map(a => [a.username, a.nama, '', a.salt, a.hash]);
-    if (awal.length) sheet.getRange(2, 1, awal.length, KOLOM_AKUN.length).setValues(awal);
+  if (!sheet) {
+    sheet = ss.insertSheet(SHEET_AKUN);
+    sheet.setFrozenRows(1);
+    sheet.getRange('C1').setNote('Tambah akun / reset sandi: ketik sandi di kolom ini. Saat dipakai login pertama kali, ' +
+      'sandi otomatis diganti dengan salt + hash dan kolom ini dikosongkan. Hapus baris untuk mencabut akses.');
+  }
+  // Pastikan semua kolom ada (migrasi: kolom "peran" ditambahkan belakangan).
+  if (sheet.getRange(1, KOLOM_AKUN.length).getDisplayValue() !== KOLOM_AKUN[KOLOM_AKUN.length - 1]) {
+    sheet.getRange(1, 1, sheet.getMaxRows(), KOLOM_AKUN.length).setNumberFormat('@');
+    sheet.getRange(1, 1, 1, KOLOM_AKUN.length).setValues([KOLOM_AKUN]).setFontWeight('bold').setBackground('#1f3a5f').setFontColor('#ffffff');
+    sheet.setColumnWidths(1, 3, 160);
+    sheet.setColumnWidths(4, 2, 120);
+    const n = sheet.getLastRow() - 1;
+    if (n > 0) {
+      // Akun yang sudah ada sebelum ada kolom peran: "admin" tetap admin, lainnya pengguna.
+      const nama = sheet.getRange(2, 1, n, 1).getDisplayValues();
+      sheet.getRange(2, KOLOM_AKUN.length, n, 1).setValues(nama.map(r => [r[0].trim().toLowerCase() === 'admin' ? 'admin' : 'pengguna']));
+    }
   }
   return sheet;
 }
