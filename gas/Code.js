@@ -6,11 +6,15 @@
  * Gambar   : folder Google Drive privat "SIPERU - Surat Bukti".
  * Akses    : Web App; setiap permintaan (kecuali login) wajib membawa token sesi.
  *
- * Akun login TIDAK disimpan di sini, melainkan di Rahasia.js (tidak ikut ke Git):
- *   const AKUN_SIPERU = [{ username, nama, salt, hash }]  // hash = SHA-256(salt + password), hex
+ * Akun    : sheet "Akun" (username | nama | password | salt | hash).
+ *           Menambah akun / reset sandi: isi kolom "password". Saat login pertama kali dengan sandi itu,
+ *           script menggantinya dengan salt + hash (SHA-256) dan mengosongkan kolom password.
+ *           Menghapus baris = mencabut akses (sesi yang aktif ikut berakhir).
  */
 
 const NAMA_SHEET = 'Pemakaian';
+const SHEET_AKUN = 'Akun';
+const KOLOM_AKUN = ['username', 'nama', 'password', 'salt', 'hash'];
 const KOLOM = ['id', 'ruangan', 'tanggal', 'instansi', 'telepon', 'suratId', 'thumb', 'dibuat', 'diubah'];
 const RUANGAN = ['Auditorium', 'Sonokeling', 'Rimbawan 1', 'Rimbawan 2'];
 const NAMA_FOLDER = 'SIPERU - Surat Bukti';
@@ -52,18 +56,33 @@ function doPost(e) {
 
 function login_(m) {
   const cache = CacheService.getScriptCache();
-  const gagal = Number(cache.get('gagal_login') || 0);
-  if (gagal >= BATAS_GAGAL_LOGIN) throw galat_('TERKUNCI', 'Terlalu banyak percobaan login. Coba lagi 15 menit lagi.');
-
   const username = String(m.username || '').trim();
-  const akun = AKUN_SIPERU.find(a => a.username === username);
-  if (!akun || hashSandi_(akun.salt, String(m.password || '')) !== akun.hash) {
-    cache.put('gagal_login', String(gagal + 1), 15 * 60);
+  const kunciGagal = 'gagal_login_' + username.toLowerCase().slice(0, 100);
+  const gagal = Number(cache.get(kunciGagal) || 0);
+  if (gagal >= BATAS_GAGAL_LOGIN) throw galat_('TERKUNCI', 'Terlalu banyak percobaan login untuk akun ini. Coba lagi 15 menit lagi.');
+
+  const sandi = String(m.password || '');
+  const akun = cariAkun_(username);
+  let cocok = false;
+  if (akun && sandi) {
+    if (akun.password) {
+      // Sandi baru / reset: cocokkan teks biasa, lalu ganti dengan hash.
+      cocok = akun.password === sandi;
+      if (cocok) {
+        akun.hash = denganKunci_(() => simpanHashAkun_(akun.baris, sandi));
+        akun.salt = 'baru';
+      }
+    } else if (akun.salt && akun.hash) {
+      cocok = hashSandi_(akun.salt, sandi) === akun.hash;
+    }
+  }
+  if (!cocok) {
+    cache.put(kunciGagal, String(gagal + 1), 15 * 60);
     throw galat_('LOGIN', 'Nama pengguna atau kata sandi salah.');
   }
   const token = Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
-  const pengguna = { username: akun.username, nama: akun.nama };
-  cache.put('sesi_' + token, JSON.stringify(pengguna), UMUR_SESI);
+  const pengguna = { username: akun.username, nama: akun.nama || akun.username };
+  cache.put('sesi_' + token, JSON.stringify(Object.assign({ versi: akun.hash }, pengguna)), UMUR_SESI);
   return { ok: true, token: token, pengguna: pengguna };
 }
 
@@ -71,7 +90,58 @@ function cekSesi_(token) {
   if (!token || typeof token !== 'string') throw galat_('SESI', 'Sesi berakhir. Silakan masuk kembali.');
   const isi = CacheService.getScriptCache().get('sesi_' + token);
   if (!isi) throw galat_('SESI', 'Sesi berakhir. Silakan masuk kembali.');
-  return JSON.parse(isi);
+  const sesi = JSON.parse(isi);
+  // Akun dihapus atau sandinya di-reset di sheet -> sesi lama tidak berlaku lagi.
+  const akun = cariAkun_(sesi.username);
+  if (!akun || akun.password || (sesi.versi && akun.hash !== sesi.versi)) {
+    CacheService.getScriptCache().remove('sesi_' + token);
+    throw galat_('SESI', 'Akses akun telah berubah. Silakan masuk kembali.');
+  }
+  return { username: sesi.username, nama: akun.nama || sesi.username };
+}
+
+// ---------------- Sheet Akun ----------------
+
+function cariAkun_(username) {
+  username = String(username || '').trim().toLowerCase();
+  if (!username) return null;
+  const sheet = ambilSheetAkun_();
+  const n = sheet.getLastRow() - 1;
+  if (n < 1) return null;
+  const data = sheet.getRange(2, 1, n, KOLOM_AKUN.length).getDisplayValues();
+  for (let i = 0; i < data.length; i++) {
+    if (data[i][0].trim().toLowerCase() === username) {
+      return { baris: i + 2, username: data[i][0].trim(), nama: data[i][1].trim(), password: data[i][2], salt: data[i][3], hash: data[i][4] };
+    }
+  }
+  return null;
+}
+
+function simpanHashAkun_(baris, sandi) {
+  const salt = Utilities.getUuid().replace(/-/g, '');
+  const hash = hashSandi_(salt, sandi);
+  ambilSheetAkun_().getRange(baris, 3, 1, 3).setValues([['', salt, hash]]);
+  return hash;
+}
+
+function ambilSheetAkun_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sheet = ss.getSheetByName(SHEET_AKUN);
+  if (sheet) return sheet;
+  sheet = ss.insertSheet(SHEET_AKUN);
+  sheet.getRange(1, 1, sheet.getMaxRows(), KOLOM_AKUN.length).setNumberFormat('@');
+  sheet.getRange(1, 1, 1, KOLOM_AKUN.length).setValues([KOLOM_AKUN]).setFontWeight('bold').setBackground('#1f3a5f').setFontColor('#ffffff');
+  sheet.setFrozenRows(1);
+  sheet.getRange('C1').setNote('Tambah akun / reset sandi: ketik sandi di kolom ini. Saat dipakai login pertama kali, ' +
+    'sandi otomatis diganti dengan salt + hash dan kolom ini dikosongkan. Hapus baris untuk mencabut akses.');
+  sheet.setColumnWidths(1, 3, 160);
+  sheet.setColumnWidths(4, 2, 120);
+  // Migrasi sekali: akun lama dari Rahasia.js (versi awal), bila file itu masih ada di proyek.
+  if (typeof AKUN_SIPERU !== 'undefined') {
+    const awal = AKUN_SIPERU.map(a => [a.username, a.nama, '', a.salt, a.hash]);
+    if (awal.length) sheet.getRange(2, 1, awal.length, KOLOM_AKUN.length).setValues(awal);
+  }
+  return sheet;
 }
 
 function hashSandi_(salt, sandi) {
@@ -246,5 +316,6 @@ function jsonKeluar(obj) {
 /** Jalankan sekali dari editor bila ingin membuat sheet & folder lebih awal (opsional). */
 function siapkan() {
   ambilSheet_();
+  ambilSheetAkun_();
   ambilFolder_();
 }

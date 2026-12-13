@@ -8,9 +8,15 @@ di **Google Drive**, melalui backend **Google Apps Script** (folder `gas/`).
 Buka `index.html` di browser, atau lewat GitHub Pages (branch `gh-pages`).
 Perlu koneksi internet karena data diambil dari Google Sheets.
 
-## Login
-Akun diperiksa di server (Apps Script). Kata sandi tidak disimpan di repo ini:
-hanya hash-nya, di `gas/Rahasia.js` yang tidak ikut ke Git.
+## Login & akun
+Akun dikelola di sheet **Akun** pada spreadsheet "SIPERU Database"
+(kolom `username | nama | password | salt | hash`), dan diperiksa di server (Apps Script).
+- **Tambah akun:** isi `username`, `nama`, dan `password` pada baris baru.
+- **Reset sandi:** ketik sandi baru di kolom `password` (sesi akun itu langsung berakhir).
+- **Cabut akses:** hapus barisnya.
+
+Saat sandi dari kolom `password` dipakai login pertama kali, script menggantinya dengan
+`salt` + `hash` (SHA-256) dan mengosongkan kolom `password`. Jangan ubah kolom `salt`/`hash` manual.
 
 ## Fitur
 - Login dengan sesi berbatas waktu (6 jam), tombol Keluar
@@ -31,7 +37,6 @@ js/components/        app-modal, login-form, room-form, room-table
 js/app.js             root Vue (status login dan data)
 gas/Code.js           backend Apps Script (Sheets + Drive + sesi login)
 gas/appsscript.json   manifest Apps Script (Web App, izin)
-gas/Rahasia.js        akun login (TIDAK di Git, lihat di bawah)
 ```
 
 ## Backend (Google Apps Script)
@@ -42,5 +47,3 @@ gas/Rahasia.js        akun login (TIDAK di Git, lihat di bawah)
   clasp push
   clasp deploy -i <deploymentId>     # memperbarui Web App tanpa mengganti alamat
   ```
-- Mengganti kata sandi: buat `salt` acak baru, hitung `hash = SHA-256(salt + kata sandi)` (hex),
-  simpan di `gas/Rahasia.js`, lalu `clasp push` dan `clasp deploy -i <deploymentId>`.
