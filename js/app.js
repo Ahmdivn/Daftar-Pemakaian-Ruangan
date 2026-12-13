@@ -1,10 +1,33 @@
 'use strict';
 
-// Akar aplikasi (root Vue). Root memegang semua data dan status login,
-// dan satu-satunya bagian yang meminta SiperuApi menyimpan ke server (Google Sheets).
-// Komponen anak menerima data lewat props dan melapor perubahan lewat event.
+/*
+ * PANDUAN · app.js — root Vue, "otak" aplikasi
+ * ---------------------------------------------
+ * Untuk apa? Membuat aplikasi Vue dan memegang STATE utama: siapa yang login,
+ * halaman mana yang tampil, dan daftar pemakaian ruangan.
+ *
+ * Prinsip "single source of truth" (satu sumber kebenaran):
+ * array `daftar` hanya ada di sini. Komponen anak (room-table, dll.) menerima
+ * salinan bacanya lewat props dan TIDAK mengubahnya langsung; mereka meminta
+ * root lewat event (@simpan, @hapus). Dengan begitu, bila ada bug data, tempat
+ * mencarinya jelas: di file ini.
+ *
+ * Anatomi objek Vue:
+ *   el        elemen HTML yang dikendalikan (#app di index.html)
+ *   data()    state reaktif; ubah nilainya → tampilan ikut berubah
+ *   computed  nilai turunan yang dihitung dari data (otomatis diperbarui)
+ *   created() "lifecycle hook": dijalankan sekali saat aplikasi dibuat
+ *   methods   fungsi yang dipanggil dari template (@click) atau kode lain
+ *
+ * `this` di dalam methods/computed menunjuk ke aplikasi Vue ini, jadi
+ * this.daftar, this.muat(), dst. bisa diakses.
+ */
 new Vue({
   el: '#app',
+  // PANDUAN: data() berupa FUNGSI yang mengembalikan objek baru. Wajib untuk
+  // komponen (agar tiap salinan punya data sendiri); di root dipakai juga demi konsisten.
+  // Saat halaman dimuat ulang, sesi dibaca dari sessionStorage sehingga
+  // pengguna tidak perlu login lagi selama tab belum ditutup.
   data() {
     const sesi = SiperuApi.bacaSesi();
     return {
@@ -22,6 +45,9 @@ new Vue({
       waktuPesan: null
     };
   },
+  // PANDUAN: computed vs methods. `admin` ditulis seperti fungsi, tetapi dipakai
+  // seperti variabel (v-if="admin", bukan admin()). Vue menyimpan hasilnya dan
+  // hanya menghitung ulang bila `pengguna` berubah: hemat dan rapi.
   computed: {
     admin() {
       return Boolean(this.pengguna && this.pengguna.peran === 'admin');
@@ -45,6 +71,9 @@ new Vue({
       this.waktuPesan = setTimeout(() => { this.pesan = ''; }, galat ? 7000 : 4000);
     },
     // Galat dari server: sesi habis -> kembali ke halaman login.
+    // PANDUAN: penanganan error terpusat. Semua error dari server lewat fungsi ini,
+    // jadi perilakunya seragam: pesan merah muncul, dan bila sesi habis pengguna
+    // dikembalikan ke halaman login (bukan dibiarkan dengan layar yang rusak).
     tanganiGalat(error) {
       if (error.kode === 'SESI') {
         this.keluar(true);
@@ -82,6 +111,9 @@ new Vue({
       this.tanganiGalat(error);
     },
     // ----- Data pemakaian -----
+    // PANDUAN: pola "status memuat". Sebelum meminta data: memuat = true
+    // (tampilan menulis "Memuat…"). Bagian `finally` SELALU dijalankan, baik
+    // berhasil maupun gagal, sehingga indikator tidak pernah tersangkut.
     async muat() {
       this.memuat = true;
       this.galatMuat = '';
@@ -95,6 +127,12 @@ new Vue({
       }
     },
     // Dipakai oleh tambah, ubah, dan unggah/hapus surat. selesai(true|false) memberi tahu komponen.
+    // PANDUAN: `selesai` adalah CALLBACK (fungsi yang dititipkan komponen).
+    // Formulir baru ditutup SETELAH server menjawab "berhasil"; bila gagal,
+    // isian pengguna tidak hilang. Tampilan juga baru diperbarui dengan data
+    // balasan server (bukan tebakan), sehingga yang tampil = yang tersimpan.
+    // this.daftar.splice(index, 1, hasil): mengganti satu isi array dengan cara
+    // yang "terlihat" oleh Vue 2 (menulis this.daftar[index] = x tidak terdeteksi Vue 2).
     async simpan(muatan, selesai) {
       const baru = !muatan.item.id;
       this.sibuk++;

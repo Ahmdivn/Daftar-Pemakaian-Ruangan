@@ -1,6 +1,20 @@
 'use strict';
 
 // <ganti-sandi>: dialog untuk mengganti kata sandi akun yang sedang login.
+/*
+ * PANDUAN · components/ganti-sandi.js — ganti kata sandi sendiri
+ * ---------------------------------------------------------------
+ * Kenapa harus memasukkan kata sandi LAMA? Agar orang lain yang kebetulan
+ * memakai komputer yang masih login tidak bisa mengambil alih akun.
+ * Kenapa kata sandi baru diketik DUA KALI? Mencegah salah ketik yang membuat
+ * pemilik akun sendiri tidak bisa masuk.
+ *
+ * Setelah sandi diganti, backend memperbarui "versi" sesi: tab ini tetap
+ * login, tetapi sesi lain akun ini (misalnya di HP lain) otomatis keluar.
+ *
+ * Komponen ini muncul dengan v-if di index.html: setiap dibuka, ia dibuat baru
+ * (kolom kosong); saat ditutup, ia dihancurkan (beforeDestroy melepas listener Esc).
+ */
 Vue.component('ganti-sandi', {
   template: '#tpl-ganti-sandi',
   data() {

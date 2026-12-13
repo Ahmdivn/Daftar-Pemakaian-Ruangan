@@ -2,6 +2,24 @@
 
 // <akun-panel>: kelola akun login (khusus admin): daftar, tambah, edit nama/peran, reset sandi, hapus.
 // Data akun diambil langsung dari server; galat sesi diteruskan ke induk lewat event "galat".
+/*
+ * PANDUAN · components/akun-panel.js — kelola akun (khusus admin)
+ * ----------------------------------------------------------------
+ * Konsep: AUTENTIKASI vs OTORISASI
+ *  - Autentikasi = "Anda siapa?" (login dengan username + kata sandi).
+ *  - Otorisasi   = "Anda boleh apa?" (peran: admin boleh kelola akun,
+ *                  pengguna hanya mengelola data ruangan).
+ * Ini disebut RBAC (Role-Based Access Control): hak akses ditentukan oleh peran.
+ *
+ * Berbeda dengan room-table, komponen ini mengambil datanya SENDIRI dari server
+ * (created → muat()). Alasannya: daftar akun hanya dibutuhkan di halaman ini,
+ * jadi tidak perlu disimpan di root.
+ *
+ * Aturan pengaman (diperiksa juga di backend):
+ *  - admin tidak bisa menghapus atau menurunkan peran akunnya sendiri, sehingga
+ *    selalu ada minimal satu admin dan tidak ada yang "terkunci di luar".
+ *  - kata sandi minimal 8 karakter.
+ */
 Vue.component('akun-panel', {
   template: '#tpl-akun-panel',
   props: {

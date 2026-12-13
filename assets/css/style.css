@@ -1,6 +1,33 @@
 /* ==========================================================
-   SITTA · Universitas Terbuka — gaya tampilan (Tugas Praktik 3)
+   SIPERU · gaya tampilan (dasar dari proyek SITTA)
    Tema: kertas hangat, tinta biru tua, aksen kunyit.
+   ==========================================================
+
+   PANDUAN · style.css — tampilan aplikasi
+   ----------------------------------------
+   CSS mengatur RUPA (warna, ukuran, tata letak), HTML mengatur ISI,
+   JavaScript mengatur PERILAKU. Ketiganya dipisah agar mudah dirawat.
+
+   Hal penting di file ini:
+   1. CSS VARIABLES (:root { --tinta: #17263c; ... })
+      Warna & ukuran didefinisikan sekali lalu dipakai di mana-mana dengan
+      var(--tinta). Mau ganti warna tema? Cukup ubah di :root.
+   2. box-sizing: border-box
+      Lebar elemen sudah termasuk padding & border, jadi hitungan tata letak
+      lebih mudah ditebak.
+   3. GRID & FLEXBOX, dua alat tata letak modern:
+      - display: grid  → kotak tersusun dalam baris & kolom (lihat .filter-grid:
+        repeat(auto-fit, minmax(190px, 1fr)) = "isi kolom sebanyak muat, tiap
+        kolom minimal 190px", sehingga otomatis turun baris di layar sempit).
+      - display: flex  → menyusun elemen sebaris dan mengatur jaraknya
+        (lihat .bagian-atas, .pengguna).
+   4. RESPONSIF dengan @media (max-width: 760px) { ... }
+      Aturan di dalamnya hanya berlaku di layar sempit (HP).
+   5. [v-cloak] { display: none; } menyembunyikan #app sampai Vue siap.
+   6. :focus-visible memberi garis fokus saat navigasi dengan keyboard
+      (aksesibilitas).
+   Nama kelas memakai bahasa Indonesia (.kotak, .tombol-aksen, .pesan) agar
+   konsisten dengan kode lainnya.
    ========================================================== */
 
 /* 1. Warna & ukuran dasar */

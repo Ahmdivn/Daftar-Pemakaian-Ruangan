@@ -2,6 +2,24 @@
 
 // <room-form>: formulir tambah / edit pemakaian ruangan, termasuk unggah gambar surat bukti.
 // Komponen tidak mengubah data induk; hasilnya dikirim lewat event "simpan".
+/*
+ * PANDUAN · components/room-form.js — formulir tambah / edit
+ * -----------------------------------------------------------
+ * Satu komponen untuk dua mode: prop `item` bernilai null → mode TAMBAH;
+ * berisi objek → mode EDIT (kolom diisi data lama).
+ *
+ * Kenapa formulir bekerja pada SALINAN (SiperuApi.salin)?
+ * Bila langsung mengubah `item` dari props, tabel di belakang ikut berubah saat
+ * pengguna mengetik, padahal belum menekan Simpan (dan bisa saja Batal).
+ * Dengan salinan, data asli baru berubah setelah server menyimpan.
+ *
+ * Alur validasi:
+ *   pengguna menekan Simpan → validasi() memeriksa semua kolom →
+ *   bila ada salah, pesan muncul di bawah kolomnya (errors.namaKolom) →
+ *   bila benar, $emit('simpan', {...}) ke room-table → root → server.
+ *
+ * Aksesibilitas: :aria-invalid memberi tahu pembaca layar bahwa kolom itu salah.
+ */
 Vue.component('room-form', {
   template: '#tpl-room-form',
   props: {
@@ -32,6 +50,9 @@ Vue.component('room-form', {
       return Boolean(this.suratBaru) || Boolean(this.item && this.item.suratId && !this.hapusSuratLama);
     }
   },
+  // PANDUAN: mounted() = lifecycle hook yang berjalan setelah komponen tampil di
+  // halaman (elemen HTML-nya sudah ada). Cocok untuk fokus ke kolom pertama dan
+  // menggulir layar ke formulir. this.$refs.ruangan = elemen ber-atribut ref="ruangan".
   mounted() {
     if (this.$el.scrollIntoView) this.$el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     this.$refs.ruangan.focus();

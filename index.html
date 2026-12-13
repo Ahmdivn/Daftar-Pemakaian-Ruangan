@@ -1,6 +1,60 @@
 <!DOCTYPE html>
+<!--
+  ╔══════════════════════════════════════════════════════════════════════════╗
+  ║  PANDUAN BELAJAR SIPERU · mulai baca dari sini                           ║
+  ╚══════════════════════════════════════════════════════════════════════════╝
+  Tip VS Code: tekan Ctrl+Shift+F lalu cari "PANDUAN" untuk melompat ke setiap
+  penjelasan di semua file.
+
+  APA ITU SIPERU?
+  Aplikasi web untuk mencatat pemakaian ruangan (Auditorium, Sonokeling,
+  Rimbawan 1, Rimbawan 2): siapa yang memakai, kapan, nomor teleponnya, dan
+  foto surat buktinya. Bisa dicari, disaring, diekspor ke Excel/PDF.
+
+  GAMBARAN BESAR (arsitektur "frontend + backend")
+  ┌─────────────────────────────┐   fetch (HTTP POST, JSON)   ┌──────────────────────────┐
+  │ FRONTEND (berjalan di       │ ─────────────────────────▶  │ BACKEND Google Apps      │
+  │ browser pengguna)           │                             │ Script (gas/Code.js)     │
+  │ index.html + CSS + Vue.js   │ ◀─────────────────────────  │  ├─ Google Sheets (data) │
+  │ di-hosting GitHub Pages     │        jawaban JSON         │  └─ Google Drive (gambar)│
+  └─────────────────────────────┘                             └──────────────────────────┘
+  - Frontend = yang dilihat & diklik pengguna. Tidak menyimpan data sendiri.
+  - Backend  = "pelayan" di server Google: memeriksa login, membaca/menulis
+               spreadsheet, menyimpan gambar. Frontend hanya MEMINTA, backend
+               yang MEMUTUSKAN boleh/tidak. Inilah kenapa aturan penting
+               (login, validasi, peran admin) diperiksa ulang di backend.
+
+  URUTAN MEMBACA KODE (dari yang paling dasar)
+   1. index.html                 ← file ini: kerangka halaman + template tampilan
+   2. js/config.js               alamat backend
+   3. js/services/api.js         cara frontend "berbicara" dengan backend
+   4. js/filters.js              filter tampilan tanggal
+   5. js/app.js                  otak aplikasi (root Vue): data & alur utama
+   6. js/components/*.js         potongan tampilan yang bisa dipakai ulang
+        app-modal → login-form → room-table → room-form → akun-panel → ganti-sandi
+   7. js/services/ekspor.js      ekspor Excel & PDF
+   8. gas/Code.js                backend (Apps Script)
+   9. assets/css/style.css       tampilan (warna, tata letak)
+
+  KONSEP INTI VUE.JS 2 YANG DIPAKAI
+  - Reaktif   : ubah data di JavaScript → tampilan ikut berubah otomatis.
+                Kita tidak perlu menulis document.getElementById(...).innerText.
+  - Template  : HTML dengan "sihir" kecil:
+                  {{ nama }}            tampilkan nilai data
+                  v-if / v-else         tampilkan elemen hanya bila syarat benar
+                  v-for="x in daftar"   ulangi elemen untuk setiap isi array
+                  v-model="cari"        hubungkan input ⇄ data dua arah
+                  :atribut="nilai"      (singkatan v-bind) atribut dari data
+                  @click="fungsi"       (singkatan v-on) jalankan fungsi saat event
+  - Komponen  : tag buatan sendiri seperti <room-table>. Data masuk lewat
+                "props" (dari induk ke anak), kabar keluar lewat "event"
+                ($emit, dari anak ke induk). Pola ini disebut
+                "props down, events up" — data mengalir satu arah, mudah dilacak.
+-->
 <html lang="id">
 <head>
+  <!-- PANDUAN: charset UTF-8 agar huruf seperti "–" dan "…" tampil benar.
+       viewport membuat halaman menyesuaikan lebar layar HP (responsif). -->
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>SIPERU · Sistem Pemakaian Ruangan</title>
@@ -11,6 +65,13 @@
   <link rel="stylesheet" href="assets/css/style.css">
 </head>
 <body>
+  <!-- PANDUAN: <div id="app"> adalah "wilayah kekuasaan" Vue. Di js/app.js ada
+       new Vue({ el: '#app' }) yang mengambil alih semua isi div ini.
+       v-cloak: atribut yang menyembunyikan halaman (lihat [v-cloak] di CSS)
+       sampai Vue selesai memproses, supaya pengguna tidak sempat melihat
+       tulisan mentah seperti {{ pengguna.nama }}.
+       Semua variabel di bawah (masuk, pengguna, halaman, daftar, ...) berasal
+       dari data() di js/app.js; fungsi (keluar, muat, simpan, ...) dari methods. -->
   <div id="app" v-cloak>
     <header class="bilah">
       <div class="bilah-isi">
@@ -18,6 +79,10 @@
           <img class="logo" src="assets/img/logo.png" alt="Logo Manggala Wanabakti" width="44" height="44">
           <span><strong>SIPERU</strong><small>Sistem Pemakaian Ruangan</small></span>
         </div>
+        <!-- PANDUAN: v-if="masuk" → bagian ini hanya ada setelah login.
+             v-if="admin" → tombol "Akun" hanya untuk peran admin. Ingat: ini
+             hanya menyembunyikan tombol; pengamanan sebenarnya ada di backend
+             (wajibAdmin_ di gas/Code.js), karena kode frontend bisa diutak-atik. -->
         <div class="pengguna" v-if="masuk">
           <span v-if="sibuk" class="kecil" role="status">Menyimpan…</span>
           <span class="nama-pengguna">{{ pengguna.nama }}</span>
@@ -29,6 +94,13 @@
     </header>
 
     <!-- ========== Halaman login (tampil lebih dulu) ========== -->
+    <!-- PANDUAN: aplikasi ini "single page application" (SPA): tidak ada pindah
+         halaman/URL. Yang tampil dipilih dengan rantai v-if / v-else-if / v-else:
+           belum masuk            → halaman login
+           halaman 'akun' + admin → Kelola Akun
+           selain itu             → Daftar Pemakaian Ruangan
+         <login-form @masuk="prosesMasuk">: komponen login. Saat login berhasil,
+         komponen mengirim event "masuk", lalu root menjalankan prosesMasuk(). -->
     <div v-if="!masuk" class="login-grid">
       <div class="login-intro">
         <span class="eyebrow">Selamat datang</span>
@@ -61,6 +133,12 @@
       </div>
       <main>
         <p v-if="galatMuat" class="pesan" role="alert">{{ galatMuat }} <button type="button" class="sekunder kecil-tombol" @click="muat">Coba lagi</button></p>
+        <!-- PANDUAN: contoh nyata "props down, events up".
+             :daftar="daftar"  → root MENGIRIM data ke room-table (props).
+             @simpan="simpan"  → room-table MELAPOR "tolong simpan ini", root
+                                 yang benar-benar mengirim ke server.
+             Catatan: di HTML nama props ditulis kebab-case (:ruangan-list),
+             di JavaScript camelCase (ruanganList). Vue menerjemahkan otomatis. -->
         <room-table :daftar="daftar" :ruangan-list="ruanganList" :memuat="memuat"
                     @simpan="simpan" @hapus="hapus"></room-table>
       </main>
@@ -68,11 +146,21 @@
 
     <ganti-sandi v-if="masuk && tampilGantiSandi" @tutup="tampilGantiSandi = false" @selesai="selesaiGantiSandi" @galat="tanganiGalat"></ganti-sandi>
 
+    <!-- PANDUAN: "toast" = notifikasi kecil yang muncul lalu hilang sendiri.
+         :class dengan array/objek: kelas "sukses" hanya dipasang bila pesanGalat false.
+         role="alert"/"status" dibaca oleh pembaca layar (aksesibilitas untuk tunanetra). -->
     <p v-if="pesan" :class="['pesan', 'toast', { sukses: !pesanGalat }]" :role="pesanGalat ? 'alert' : 'status'">{{ pesan }}</p>
     <footer class="kaki"><p>SIPERU ·  Sekertariat Manggala Wanabakti.</p></footer>
   </div>
 
   <!-- ================= Template komponen ================= -->
+  <!-- PANDUAN: <script type="text/x-template"> adalah cara menyimpan HTML
+       komponen tanpa build tool (tanpa npm/webpack). Browser TIDAK menjalankan
+       isinya karena tipenya bukan JavaScript; Vue mengambilnya lewat id,
+       misalnya template: '#tpl-room-table' di js/components/room-table.js.
+       Variabel di dalam template ini milik komponennya masing-masing (data/props
+       di file .js komponen), BUKAN milik root.
+       Syarat template komponen: harus punya SATU elemen akar (satu <div> pembungkus). -->
   <script type="text/x-template" id="tpl-modal">
     <div v-if="tampil" class="modal-latar" @click.self="$emit('batal')">
       <div :class="['modal', { lebar: lebar }]" role="dialog" aria-modal="true" aria-labelledby="judul-modal">
@@ -405,6 +493,13 @@
     </div>
   </script>
 
+  <!-- PANDUAN: URUTAN <script> PENTING. Browser menjalankannya dari atas ke bawah:
+       1) vue.js dulu (supaya "Vue" ada), 2) config & services (SiperuApi dipakai
+       semua komponen), 3) filter & komponen didaftarkan (Vue.component), dan
+       4) app.js TERAKHIR karena new Vue({...}) langsung merender #app dan
+       membutuhkan semua komponen sudah terdaftar.
+       js/vendor/vue.js = salinan Vue 2 di repo (bukan dari CDN), jadi aplikasi
+       tetap jalan walau CDN bermasalah. -->
   <script src="js/vendor/vue.js"></script>
   <script src="js/config.js"></script>
   <script src="js/services/api.js"></script>

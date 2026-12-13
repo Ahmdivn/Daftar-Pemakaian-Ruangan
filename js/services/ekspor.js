@@ -2,6 +2,34 @@
 
 // Ekspor laporan pemakaian ruangan ke Excel (.xlsx) dan PDF (lewat dialog cetak browser).
 // Tanpa library luar: berkas .xlsx dibuat sendiri (ZIP tanpa kompresi berisi XML SpreadsheetML).
+/*
+ * PANDUAN · services/ekspor.js — ekspor Excel & PDF
+ * --------------------------------------------------
+ * Fakta menarik: berkas .xlsx sebenarnya adalah berkas ZIP berisi beberapa
+ * file XML. (Coba ganti nama laporan.xlsx menjadi laporan.zip lalu buka.)
+ *   [Content_Types].xml      daftar jenis isi paket
+ *   _rels/.rels              "peta" menuju workbook
+ *   xl/workbook.xml          daftar sheet
+ *   xl/worksheets/sheet1.xml isi sel (baris <row>, sel <c>)
+ *   xl/styles.xml            gaya: huruf tebal, warna, format tanggal
+ * Kode di bawah menulis XML itu sebagai teks, lalu membungkusnya jadi ZIP
+ * (_zip). Biasanya orang memakai library seperti SheetJS (±1 MB); di sini
+ * dibuat sendiri supaya aplikasi tetap ringan dan tanpa ketergantungan.
+ *
+ * Tanggal di Excel disimpan sebagai ANGKA: jumlah hari sejak 30 Desember 1899
+ * (serialTanggal). Karena itu kolom tanggal hasil ekspor bisa diurutkan dan
+ * dihitung, bukan sekadar teks.
+ *
+ * esc(): "escaping" karakter & < > " menjadi &amp; &lt; dst. Tanpa ini, nama
+ * instansi yang mengandung "<" akan merusak XML/HTML (dan di HTML bisa menjadi
+ * celah keamanan XSS). Prinsip: data dari pengguna selalu di-escape sebelum
+ * disisipkan ke HTML/XML.
+ *
+ * PDF: browser sudah pandai mencetak HTML menjadi PDF. Jadi kita menyusun
+ * halaman laporan HTML di <iframe> tersembunyi lalu memanggil print();
+ * pengguna memilih "Simpan sebagai PDF". @page di CSS laporan mengatur ukuran
+ * kertas (A4 mendatar) dan margin.
+ */
 const SiperuEkspor = {
   KOLOM: ['No', 'Ruangan', 'Tanggal', 'Nama Instansi', 'Nomor Telepon', 'Surat Bukti'],
 
@@ -111,6 +139,12 @@ const SiperuEkspor = {
   },
 
   // ZIP tanpa kompresi (metode "store").
+  // PANDUAN (lanjutan, boleh dilewati): format ZIP = untuk setiap file ada
+  // "local header" (nama, ukuran, CRC32) + isinya, lalu di akhir ada "central
+  // directory" (daftar isi) + "end record". CRC32 adalah checksum untuk
+  // mendeteksi file rusak. DataView dipakai untuk menulis angka biner
+  // little-endian sesuai spesifikasi ZIP. Awalan _ pada nama fungsi =
+  // kebiasaan untuk menandai fungsi "internal", tidak dipanggil dari luar.
   _zip(berkas) {
     const enc = new TextEncoder();
     const tabel = this._tabelCrc || (this._tabelCrc = (() => {
@@ -145,6 +179,9 @@ const SiperuEkspor = {
     return new Blob(lokal.concat(pusat, [new Uint8Array(e.buffer)]));
   },
 
+  // PANDUAN: cara memicu unduhan dari JavaScript: Blob (data biner di memori) →
+  // URL sementara (createObjectURL) → link <a download> yang diklik otomatis →
+  // URL dilepas lagi (revokeObjectURL) agar memori tidak terbuang.
   _unduh(blob, nama) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

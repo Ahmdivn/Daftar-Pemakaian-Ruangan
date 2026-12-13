@@ -1,8 +1,33 @@
 'use strict';
 
-// Layanan data SIPERU. Data disimpan di Google Sheets (gambar di Google Drive)
-// lewat Web App Google Apps Script (lihat folder gas/). Komponen tidak memanggil server
-// sendiri; semuanya lewat objek ini.
+/*
+ * PANDUAN · services/api.js — "juru bicara" frontend ke backend
+ * --------------------------------------------------------------
+ * Untuk apa? Semua komunikasi dengan server lewat objek SiperuApi ini.
+ * Komponen tampilan tidak pernah memanggil fetch() sendiri.
+ *
+ * Kenapa dipisah begini? (prinsip "separation of concerns" / pemisahan tugas)
+ *  - Komponen cukup tahu "minta daftar data", tidak perlu tahu alamat server,
+ *    format JSON, atau cara menangani error jaringan.
+ *  - Dulu data disimpan di localStorage browser; saat pindah ke Google Sheets,
+ *    yang banyak diubah hanya file ini. Bila nanti pindah ke database lain
+ *    (Firebase, MySQL, dll.), cukup file ini yang ditulis ulang.
+ *
+ * Isi objek:
+ *  1. panggil()            fungsi inti: kirim permintaan ke backend
+ *  2. login/logout/sesi    autentikasi (siapa Anda?)
+ *  3. daftar/simpan/hapus  operasi data (CRUD: Create, Read, Update, Delete)
+ *  4. akun*                kelola akun (khusus admin)
+ *  5. validasi & tanggal   fungsi bantu
+ *  6. bacaGambar           memperkecil foto sebelum diunggah
+ *
+ * KONSEP ASYNC/AWAIT
+ * Meminta data ke server butuh waktu (±1–3 detik). JavaScript tidak "membeku"
+ * menunggu; fungsi yang menunggu ditandai `async`, dan di dalamnya `await`
+ * berarti "tunggu hasilnya dulu, sementara itu halaman tetap bisa dipakai".
+ * Fungsi async selalu mengembalikan Promise (janji hasil di masa depan).
+ * Error ditangkap dengan try { ... } catch (error) { ... } seperti kode biasa.
+ */
 const SiperuApi = {
   KUNCI_SESI: 'siperuSesiLogin',
 
@@ -11,7 +36,20 @@ const SiperuApi = {
   _cacheGambar: {},
 
   // ---------- Komunikasi server ----------
-  // Content-Type text/plain agar browser tidak mengirim preflight CORS (Apps Script tidak melayaninya).
+  // PANDUAN: semua permintaan memakai satu pola: POST ke satu alamat, dengan isi JSON
+  //   { aksi: 'daftar', token: '...', ...data lain }
+  // Backend (doPost di gas/Code.js) membaca "aksi" lalu memilih apa yang dikerjakan.
+  // Jawaban selalu { ok: true, ... } atau { ok: false, kode: 'SESI', pesan: '...' }.
+  //
+  // CORS (Cross-Origin Resource Sharing): halaman di ahmdivn.github.io memanggil
+  // server di script.google.com (beda "origin"). Browser membatasi hal ini demi
+  // keamanan. Untuk permintaan "rumit" (misalnya Content-Type: application/json),
+  // browser lebih dulu mengirim permintaan uji coba bernama "preflight" (OPTIONS),
+  // dan Apps Script tidak melayani preflight. Trik-nya: kirim sebagai text/plain
+  // (dianggap permintaan "sederhana", tanpa preflight), isinya tetap teks JSON.
+  //
+  // Kode error (error.kode) dipakai komponen untuk memutuskan reaksi, misalnya
+  // 'SESI' → sesi habis, arahkan ke halaman login; 'JARINGAN' → internet putus.
   async panggil(aksi, data) {
     if (!SIPERU_API_URL) throw this._galat('KONFIG', 'Alamat server belum diatur (js/config.js).');
     const sesi = this.bacaSesi();
@@ -43,6 +81,17 @@ const SiperuApi = {
   },
 
   // ---------- Login ----------
+  // PANDUAN: alur login berbasis TOKEN
+  //  1. Kirim username + password ke backend (hanya sekali, saat login).
+  //  2. Backend memeriksa, lalu memberi "token": kode acak panjang, semacam
+  //     gelang tiket konser. Password tidak pernah disimpan di browser.
+  //  3. Token disimpan di sessionStorage, lalu ikut dikirim di setiap permintaan
+  //     (lihat panggil()). Backend mengenali kita dari token itu.
+  //  4. Token kedaluwarsa setelah 6 jam, atau saat logout/sandi direset.
+  //
+  // sessionStorage vs localStorage: keduanya penyimpanan kecil di browser.
+  // sessionStorage hilang saat tab ditutup (lebih aman untuk data login),
+  // localStorage bertahan sampai dihapus.
   async login(username, password) {
     const hasil = await this.panggil('login', { username: String(username).trim(), password: password });
     const sesi = { token: hasil.token, username: hasil.pengguna.username, nama: hasil.pengguna.nama, peran: hasil.pengguna.peran };
@@ -92,6 +141,14 @@ const SiperuApi = {
   },
 
   // ---------- Data pemakaian ----------
+  // PANDUAN: operasi CRUD. Satu fungsi simpan() dipakai untuk tambah DAN edit:
+  // bila item.id kosong → backend membuat baris baru; bila ada → baris itu diubah.
+  // Gambar surat dikirim bersama sebagai "perintah" kecil:
+  //   { aksi: 'tetap' }  biarkan gambar lama
+  //   { aksi: 'ganti', data, thumb }  ganti dengan gambar baru
+  //   { aksi: 'hapus' }  buang gambar
+  // _cacheGambar menyimpan gambar ukuran penuh yang sudah pernah diambil,
+  // supaya membuka gambar yang sama kedua kalinya tidak perlu ke server lagi.
   async daftar() {
     return (await this.panggil('daftar')).data;
   },
@@ -116,6 +173,15 @@ const SiperuApi = {
   },
 
   // ---------- Validasi ----------
+  // PANDUAN: Regular expression (regex) = pola pencocokan teks.
+  //   /^(\+62|62|0)\d{8,13}$/  dibaca:
+  //   ^            dari awal teks
+  //   (\+62|62|0)  diawali "+62" atau "62" atau "0"
+  //   \d{8,13}     lalu 8 sampai 13 angka
+  //   $            sampai akhir teks (tidak boleh ada sisa)
+  // Validasi dilakukan DUA KALI: di sini (agar pengguna langsung tahu salahnya)
+  // dan di backend (karena frontend bisa diakali). Aturan emas: jangan pernah
+  // percaya data dari browser.
   teleponValid(teks) {
     const bersih = String(teks || '').replace(/[\s\-().]/g, '');
     return /^(\+62|62|0)\d{8,13}$/.test(bersih);
@@ -140,6 +206,19 @@ const SiperuApi = {
   },
 
   // ---------- Gambar ----------
+  // PANDUAN: kenapa gambar diperkecil di browser?
+  //  - Foto HP bisa 3–8 MB. Mengunggah file sebesar itu lambat dan memboroskan
+  //    kuota. Diperkecil ke maks. 1600 px biasanya tinggal ±200–400 KB, tulisan
+  //    di surat tetap terbaca.
+  //  - Caranya: gambar digambar ulang di <canvas> dengan ukuran lebih kecil,
+  //    lalu canvas diubah menjadi teks "data URL" (base64), yaitu gambar yang
+  //    ditulis sebagai teks: "data:image/jpeg;base64,/9j/4AAQ...". Bentuk teks
+  //    ini bisa dikirim di dalam JSON.
+  //  - thumb (240 px, ±10 KB) disimpan langsung di sel spreadsheet untuk
+  //    gambar kecil di tabel; gambar besar disimpan di Google Drive dan hanya
+  //    diambil saat diklik. Tabel jadi cepat dimuat.
+  // new Promise((selesai, gagal) => ...) membungkus proses berbasis "callback"
+  // (FileReader.onload, Image.onload) agar bisa dipakai dengan await.
   // Membaca berkas gambar lalu menghasilkan { data, thumb }:
   // data  = gambar diperkecil (maks. 1600 px, JPEG) untuk disimpan di Google Drive,
   // thumb = gambar mini (maks. 240 px) untuk ditampilkan di tabel (disimpan di Sheets).

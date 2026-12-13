@@ -3,13 +3,39 @@
 // <room-table>: daftar pemakaian ruangan + filter, cari, urutkan, tambah, edit, hapus, dan unggah surat bukti.
 // Data berasal dari induk (props); perubahan dikirim balik lewat event
 // ("simpan" dengan callback selesai(ok), dan "hapus").
+/*
+ * PANDUAN · components/room-table.js — halaman utama daftar pemakaian
+ * --------------------------------------------------------------------
+ * Ini komponen terbesar. Tugasnya MENAMPILKAN dan MENGATUR TAMPILAN data:
+ * kartu statistik, filter, pencarian, urutan, tabel, tombol ekspor, dan
+ * membuka formulir/modal. Ia TIDAK menyimpan ke server sendiri: ia meminta
+ * root lewat $emit('simpan', ...) dan $emit('hapus', ...).
+ *
+ * Template-nya ada di index.html: <script type="text/x-template" id="tpl-room-table">.
+ *
+ * Pembagian data di komponen ini:
+ *  - props   : data dari induk (daftar, ruanganList, memuat). Hanya dibaca.
+ *  - data()  : state milik komponen sendiri (isi filter, form terbuka atau
+ *              tidak, item yang akan dihapus, dll.). Tidak perlu diketahui root.
+ *  - computed: "pipa" pengolahan data:
+ *              daftar → tersaring (filter + cari) → tampil (diurutkan)
+ *              Setiap kali filter diketik, Vue otomatis menghitung ulang pipa
+ *              ini dan tabel langsung berubah; tanpa tombol "Terapkan".
+ */
 Vue.component('room-table', {
   template: '#tpl-room-table',
+  // PANDUAN: props dengan tipe (type) dan required membuat Vue memberi
+  // peringatan di Console bila induk lupa mengirim atau mengirim tipe yang salah.
   props: {
     daftar: { type: Array, required: true },
     ruanganList: { type: Array, required: true },
     memuat: { type: Boolean, default: false }
   },
+  // PANDUAN: trik kunciForm. Di template, <room-form :key="kunciForm">.
+  // Bila :key berubah, Vue MEMBUANG komponen lama dan membuat yang baru,
+  // sehingga formulir selalu mulai bersih (tidak membawa sisa isian sebelumnya).
+  // Pola "null = tertutup": itemHapus/suratLihat bernilai null → modal tersembunyi;
+  // diisi item → modal tampil untuk item itu. Satu variabel untuk dua keperluan.
   data() {
     return {
       filterRuangan: '',
@@ -44,6 +70,8 @@ Vue.component('room-table', {
     rentangTerbalik() {
       return Boolean(this.dariTanggal && this.sampaiTanggal && this.dariTanggal > this.sampaiTanggal);
     },
+    // PANDUAN: array.filter(fungsi) membuat array BARU berisi item yang lolos
+    // (fungsi mengembalikan true). Array asli tidak berubah, jadi data di root aman.
     tersaring() {
       const kata = this.cari.trim().toLowerCase();
       // Tanggal berformat "YYYY-MM-DD", jadi bisa dibandingkan sebagai teks.
@@ -58,6 +86,11 @@ Vue.component('room-table', {
         return item.instansi.toLowerCase().includes(kata) || SiperuApi.tanggalIndo(item.tanggal).toLowerCase().includes(kata) || item.telepon.replace(/[\s\-]/g, '').includes(kata.replace(/[\s\-]/g, ''));
       });
     },
+    // PANDUAN: .slice() dulu (membuat salinan) karena .sort() MENGUBAH array
+    // aslinya. Fungsi pembanding mengembalikan angka negatif (a duluan),
+    // positif (b duluan), atau 0 (sama). localeCompare(..., 'id') mengurutkan
+    // huruf sesuai aturan bahasa Indonesia. Tanda || berarti "bila sama,
+    // urutkan lagi dengan kriteria kedua".
     tampil() {
       const urutRuangan = r => this.ruanganList.indexOf(r);
       return this.tersaring.slice().sort((a, b) => {
@@ -136,6 +169,8 @@ Vue.component('room-table', {
       this.itemEdit = null;
     },
     // Formulir ditutup hanya bila server berhasil menyimpan; bila gagal isinya tetap ada.
+    // PANDUAN: $emit('nama-event', data, ...) = "lapor ke induk". Argumen ketiga
+    // di sini adalah fungsi callback; root memanggilnya setelah server menjawab.
     simpan(muatan) {
       this.menyimpanForm = true;
       this.$emit('simpan', muatan, ok => {
@@ -174,6 +209,11 @@ Vue.component('room-table', {
       return { id: item.id, ruangan: item.ruangan, instansi: item.instansi, telepon: item.telepon, tanggal: item.tanggal };
     },
     // Unggah langsung dari kolom "Surat Bukti" pada tabel.
+    // PANDUAN: this.$set / this.$delete dipakai untuk MENAMBAH atau MENGHAPUS
+    // properti objek (barisSibuk[id]). Di Vue 2, properti yang ditambahkan dengan
+    // cara biasa (obj[id] = true) tidak terdeteksi, sehingga tampilan tidak berubah.
+    // event.target.value = '' mengosongkan input file agar memilih berkas yang
+    // sama sekali lagi tetap memicu event "change".
     async unggahBaris(event, item) {
       const berkas = event.target.files[0];
       if (!berkas) return;

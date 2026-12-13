@@ -10,6 +10,38 @@
  *           Dikelola admin dari menu "Akun" di aplikasi. Bisa juga langsung di sheet: ketik sandi di kolom
  *           "password"; saat login pertama kali script menggantinya dengan salt + hash (SHA-256).
  *           peran: "admin" (boleh kelola akun) atau "pengguna". Menghapus baris = mencabut akses.
+ *
+ * ═══════════════════════════════════════════════════════════════════════════
+ * PANDUAN · gas/Code.js — BACKEND (sisi server)
+ * ═══════════════════════════════════════════════════════════════════════════
+ * Apa itu Google Apps Script? JavaScript yang berjalan di server Google, dengan
+ * akses bawaan ke Sheets (SpreadsheetApp), Drive (DriveApp), dll. Gratis, tanpa
+ * menyewa server. Kode ini "terikat" (bound) ke spreadsheet "SIPERU Database".
+ *
+ * Apa itu Web App? Script yang di-"deploy" sehingga punya alamat URL. Setiap
+ * kali frontend mengirim POST ke URL itu, Google menjalankan fungsi doPost(e).
+ * Pengaturan deploy (lihat appsscript.json):
+ *   executeAs USER_DEPLOYING → script berjalan atas nama pemilik spreadsheet,
+ *                               jadi pengguna aplikasi tidak perlu akun Google.
+ *   access ANYONE_ANONYMOUS  → siapa pun boleh memanggil URL, karena itu
+ *                               SEMUA pemeriksaan keamanan ada di kode ini.
+ *
+ * Spreadsheet sebagai database:
+ *   sheet "Pemakaian" = tabel data (1 baris = 1 pemakaian, baris 1 = judul kolom)
+ *   sheet "Akun"      = tabel pengguna
+ *   kolom `id`        = "primary key": penanda unik tiap baris, dipakai untuk
+ *                       mencari baris yang akan diedit/dihapus.
+ *
+ * Alur setiap permintaan:
+ *   doPost → baca JSON → (bukan login?) cekSesi_ → cek peran bila perlu →
+ *   jalankan aksi → kirim balik JSON { ok, ... }
+ *
+ * Konvensi: fungsi yang namanya diakhiri "_" (misal login_) adalah fungsi
+ * "privat" Apps Script: tidak muncul di menu Run editor dan tidak bisa
+ * dipanggil langsung dari luar.
+ *
+ * Mengubah kode ini: edit di VS Code → `clasp push` (unggah ke Google) →
+ * `clasp deploy -i <id>` (terbitkan versi baru di URL yang sama). Lihat README.md.
  */
 
 const NAMA_SHEET = 'Pemakaian';
@@ -25,12 +57,23 @@ const BATAS_GAGAL_LOGIN = 10;           // per 15 menit
 const MAKS_GAMBAR = 4 * 1024 * 1024;    // byte setelah diperkecil di browser
 const MAKS_THUMB = 45000;               // karakter (batas sel Sheets 50.000)
 
+// PANDUAN: konstanta di atas = "angka ajaib" yang diberi nama. Lebih mudah dibaca
+// (UMUR_SESI daripada 21600) dan cukup diubah di satu tempat.
+
 // ---------------- Pintu masuk Web App ----------------
 
+// PANDUAN: doGet dijalankan bila URL dibuka di browser (permintaan GET).
+// Di sini hanya untuk mengecek "server hidup?". Data tidak pernah dikirim lewat GET.
 function doGet() {
   return jsonKeluar({ ok: true, layanan: 'SIPERU API', pesan: 'Backend aktif. Gunakan aplikasi SIPERU untuk mengakses data.' });
 }
 
+// PANDUAN: doPost = "router". Semua permintaan masuk lewat sini; `aksi`
+// menentukan fungsi mana yang dijalankan (switch-case).
+// Perhatikan urutannya: login boleh tanpa token; SEMUA aksi lain melewati
+// cekSesi_ lebih dulu. Aksi akun* juga melewati wajibAdmin_.
+// try/catch membungkus semuanya: error apa pun diubah menjadi jawaban
+// { ok: false, pesan } yang rapi, jadi frontend tidak menerima halaman error mentah.
 function doPost(e) {
   try {
     const masukan = JSON.parse((e && e.postData && e.postData.contents) || '{}');
@@ -60,6 +103,14 @@ function doPost(e) {
 
 // ---------------- Login & sesi ----------------
 
+// PANDUAN: alur login di server
+//  1. Batasi percobaan: maks. 10 kali gagal per 15 menit per username,
+//     untuk menahan "brute force" (menebak sandi berulang-ulang secara otomatis).
+//  2. Cari akun, lalu cocokkan sandi dengan HASH-nya (lihat hashSandi_).
+//  3. Buat token acak, simpan di CacheService (memori sementara milik script,
+//     otomatis hilang setelah UMUR_SESI), lalu kirim ke frontend.
+// "versi" = hash sandi saat login. Bila sandi diganti/di-reset, hash berubah,
+// sehingga token lama otomatis tidak berlaku lagi (lihat cekSesi_).
 function login_(m) {
   const cache = CacheService.getScriptCache();
   const username = String(m.username || '').trim();
@@ -106,6 +157,9 @@ function cekSesi_(token) {
   return { username: akun.username, nama: akun.nama || akun.username, peran: akun.peran, token: token };
 }
 
+// PANDUAN: pemeriksaan OTORISASI di server. Walaupun tombol "Akun" disembunyikan
+// dari non-admin di frontend, orang bisa saja mengirim permintaan langsung ke URL
+// ini. Baris inilah yang benar-benar menolaknya.
 function wajibAdmin_(sesi) {
   if (sesi.peran !== 'admin') throw galat_('AKSES', 'Hanya admin yang boleh mengelola akun.');
 }
@@ -191,6 +245,10 @@ function validasiSandi_(sandi) {
   if (sandi.length < MIN_SANDI || sandi.length > 100) throw galat_('VALIDASI', 'Kata sandi minimal ' + MIN_SANDI + ' karakter.');
 }
 
+// PANDUAN: "formula injection". Bila seseorang menulis nama instansi
+// "=HYPERLINK(...)" dan disimpan apa adanya, Sheets akan MENJALANKANNYA sebagai
+// rumus. Awalan tanda kutip satu (') memaksa Sheets menyimpannya sebagai teks
+// biasa. Ini juga membuat "+62 812..." tidak dianggap angka/rumus.
 function teksAman_(v) {
   return /^[=+\-@]/.test(v) ? "'" + v : v;
 }
@@ -229,6 +287,19 @@ function ambilSheetAkun_() {
   return sheet;
 }
 
+// PANDUAN: HASH & SALT, cara menyimpan kata sandi dengan benar
+//  - Kata sandi TIDAK PERNAH disimpan apa adanya. Yang disimpan adalah HASH:
+//    hasil fungsi satu arah SHA-256. "rahasia123" → "a1f9...e4" (64 karakter).
+//    Dari hash, sandi asli tidak bisa dikembalikan. Saat login, sandi yang
+//    diketik di-hash lagi lalu dibandingkan dengan hash tersimpan.
+//  - SALT = teks acak yang berbeda untuk setiap akun, digabung dengan sandi
+//    sebelum di-hash. Tanpa salt, dua orang dengan sandi sama akan punya hash
+//    sama, dan penyerang bisa memakai tabel hash siap pakai ("rainbow table").
+//  - Akibatnya: bahkan pemilik spreadsheet pun tidak bisa melihat sandi
+//    pengguna. Bila lupa, solusinya RESET (buat sandi baru), bukan "lihat".
+// (Catatan lanjutan: untuk sistem besar, standar industri memakai algoritma
+//  yang sengaja lambat seperti bcrypt/argon2; SHA-256 + salt sudah memadai
+//  untuk aplikasi internal kecil dengan batas percobaan login.)
 function hashSandi_(salt, sandi) {
   const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + sandi, Utilities.Charset.UTF_8);
   return bytes.map(b => ('0' + (b & 0xff).toString(16)).slice(-2)).join('');
@@ -236,6 +307,11 @@ function hashSandi_(salt, sandi) {
 
 // ---------------- Data ----------------
 
+// PANDUAN: membaca Sheets secara efisien. Satu panggilan getRange(...).getDisplayValues()
+// mengambil SELURUH tabel sekaligus sebagai array 2 dimensi [baris][kolom].
+// Jauh lebih cepat daripada membaca sel satu per satu (setiap panggilan ke
+// Sheets memakan waktu). getDisplayValues = nilai seperti yang terlihat di
+// layar (teks), sehingga "0812..." tidak berubah jadi angka 812...
 function daftar_() {
   const sheet = ambilSheet_();
   const n = sheet.getLastRow() - 1;
@@ -245,6 +321,11 @@ function daftar_() {
     .map(barisKeObjek_);
 }
 
+// PANDUAN: satu fungsi untuk tambah & edit ("upsert" = update or insert).
+// Ada id → cari barisnya lalu timpa. Tidak ada → buat id baru (UUID, kode acak
+// unik) lalu tambahkan baris (appendRow). Kolom dibuat/diubah dicatat otomatis
+// sebagai jejak (audit trail) kapan data dibuat dan terakhir diubah.
+// Gambar lama dibuang ke Sampah Drive saat diganti/dihapus agar Drive tidak penuh sampah.
 function simpan_(m) {
   const item = validasi_(m.item || {});
   const sheet = ambilSheet_();
@@ -300,6 +381,11 @@ function gambar_(id) {
 
 // ---------------- Validasi ----------------
 
+// PANDUAN: validasi di SERVER, garis pertahanan terakhir. Aturannya sama dengan
+// di frontend (room-form.js), tetapi di sini tidak bisa dilewati. Semua nilai
+// dipaksa jadi String dan di-trim (buang spasi di ujung) sebelum diperiksa.
+// Cek tanggal memakai trik: buat Date dari angkanya, lalu pastikan bulan & hari
+// tidak "bergeser". 2026-02-31 akan menjadi 3 Maret, jadi ketahuan tidak valid.
 function validasi_(i) {
   const item = {
     id: String(i.id || '').trim(),
@@ -325,6 +411,12 @@ function validasiThumb_(thumb) {
 
 // ---------------- Drive ----------------
 
+// PANDUAN: kebalikan dari bacaGambar di frontend. Data URL base64 dipecah dengan
+// regex: bagian jenis (image/jpeg) dan isi base64, lalu di-decode menjadi byte
+// dan disimpan sebagai file di folder Drive. Yang dicatat di sheet hanya ID
+// file-nya (suratId), bukan gambarnya, karena satu sel Sheets maks. 50.000 karakter.
+// Folder Drive bersifat privat: gambar hanya bisa diambil lewat aksi "gambar"
+// (yang wajib login), bukan lewat link publik.
 function simpanGambar_(dataUrl, item) {
   const m = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl || ''));
   if (!m) throw galat_('VALIDASI', 'Format gambar tidak valid.');
@@ -339,6 +431,9 @@ function buangBerkas_(id) {
   try { DriveApp.getFileById(id).setTrashed(true); } catch (err) { /* berkas sudah tidak ada */ }
 }
 
+// PANDUAN: PropertiesService = penyimpanan kecil "kunci → nilai" milik script
+// (seperti pengaturan). ID folder disimpan di sana setelah folder dibuat pertama
+// kali, jadi script tidak membuat folder baru setiap dipanggil.
 function ambilFolder_() {
   const props = PropertiesService.getScriptProperties();
   const id = props.getProperty('FOLDER_ID');
@@ -352,6 +447,10 @@ function ambilFolder_() {
 
 // ---------------- Sheet ----------------
 
+// PANDUAN: pola "ambil atau buat" (get-or-create). Bila sheet belum ada (pertama
+// kali, atau terhapus), dibuat otomatis lengkap dengan judul kolom. Format '@' =
+// "teks biasa", supaya Sheets tidak "membantu" mengubah 0812... jadi angka atau
+// "2026-12-15" jadi format tanggal lokal.
 function ambilSheet_() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheet = ss.getSheetByName(NAMA_SHEET);
@@ -382,12 +481,20 @@ function barisKeObjek_(baris) {
 
 // ---------------- Utilitas ----------------
 
+// PANDUAN: LockService = "kunci pintu" (mutex). Bayangkan dua admin menekan
+// Simpan pada detik yang sama: tanpa kunci, keduanya bisa menulis ke baris yang
+// sama atau saling menimpa (race condition). Dengan kunci, permintaan kedua
+// menunggu sampai yang pertama selesai. `finally` memastikan kunci selalu
+// dilepas walau terjadi error. Dipakai untuk semua operasi yang MENULIS data.
 function denganKunci_(fn) {
   const kunci = LockService.getScriptLock();
   if (!kunci.tryLock(20000)) throw galat_('SIBUK', 'Server sedang sibuk. Coba lagi sebentar.');
   try { return fn(); } finally { kunci.releaseLock(); }
 }
 
+// PANDUAN: error "terencana" diberi kode (LOGIN, SESI, VALIDASI, AKSES, ...),
+// supaya frontend bisa bereaksi berbeda per jenis. Error tanpa kode = bug tak
+// terduga, ditampilkan sebagai "Terjadi kesalahan di server".
 function galat_(kode, pesan) {
   const e = new Error(pesan);
   e.kode = kode;
