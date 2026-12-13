@@ -189,6 +189,14 @@
             <input id="cari" type="search" v-model="cari" placeholder="Instansi, nomor, atau tanggal" autocomplete="off" @keyup.esc="cari = ''">
           </div>
           <div>
+            <label for="dari-tanggal">Dari tanggal</label>
+            <input id="dari-tanggal" type="date" v-model="dariTanggal" :max="sampaiTanggal || null">
+          </div>
+          <div>
+            <label for="sampai-tanggal">Sampai tanggal</label>
+            <input id="sampai-tanggal" type="date" v-model="sampaiTanggal" :min="dariTanggal || null">
+          </div>
+          <div>
             <label for="urutan">Urutkan berdasarkan</label>
             <select id="urutan" v-model="urutan">
               <option value="ruangan">Ruangan</option>
@@ -197,7 +205,19 @@
             </select>
           </div>
         </div>
-        <p id="ringkasan" class="kecil" style="margin-bottom:0">Menampilkan <strong>{{ tampil.length }}</strong> dari {{ daftar.length }} data · <strong>{{ tanpaSurat }}</strong> belum memiliki surat bukti.</p>
+        <p class="kecil" style="margin:10px 0 0">Rentang cepat:
+          <button type="button" class="tautan-do" @click="pakaiBulan(0)">bulan ini</button> ·
+          <button type="button" class="tautan-do" @click="pakaiBulan(-1)">bulan lalu</button>
+          <template v-if="dariTanggal || sampaiTanggal"> · <button type="button" class="tautan-do" @click="dariTanggal = ''; sampaiTanggal = ''">semua tanggal</button></template>
+        </p>
+        <p v-if="rentangTerbalik" class="kecil" role="status" style="margin:6px 0 0">“Dari tanggal” lebih akhir dari “Sampai tanggal”; rentang dibalik otomatis.</p>
+        <div class="bagian-atas" style="margin-top:14px; align-items:center">
+          <p id="ringkasan" class="kecil" style="margin:0">Menampilkan <strong>{{ tampil.length }}</strong> dari {{ daftar.length }} data · <strong>{{ tanpaSurat }}</strong> belum memiliki surat bukti.</p>
+          <div class="baris-tombol" style="margin:0">
+            <button type="button" class="sekunder kecil-tombol" :disabled="tampil.length === 0" @click="eksporExcel" title="Unduh data yang tampil sebagai berkas Excel (.xlsx)">⬇ Ekspor Excel</button>
+            <button type="button" class="sekunder kecil-tombol" :disabled="tampil.length === 0" @click="eksporPdf" title="Cetak / simpan data yang tampil sebagai PDF">⬇ Ekspor PDF</button>
+          </div>
+        </div>
       </section>
 
       <!-- :key membuat formulir dibuat baru setiap dibuka, sehingga isinya selalu segar. -->
@@ -388,6 +408,7 @@
   <script src="js/vendor/vue.js"></script>
   <script src="js/config.js"></script>
   <script src="js/services/api.js"></script>
+  <script src="js/services/ekspor.js"></script>
   <script src="js/filters.js"></script>
   <script src="js/components/app-modal.js"></script>
   <script src="js/components/login-form.js"></script>

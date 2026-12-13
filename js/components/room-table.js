@@ -13,6 +13,8 @@ Vue.component('room-table', {
   data() {
     return {
       filterRuangan: '',
+      dariTanggal: '',
+      sampaiTanggal: '',
       cari: '',
       urutan: 'ruangan',
       formTerbuka: false,
@@ -39,10 +41,19 @@ Vue.component('room-table', {
     tanpaSurat() {
       return this.daftar.filter(item => !item.suratId).length;
     },
+    rentangTerbalik() {
+      return Boolean(this.dariTanggal && this.sampaiTanggal && this.dariTanggal > this.sampaiTanggal);
+    },
     tersaring() {
       const kata = this.cari.trim().toLowerCase();
+      // Tanggal berformat "YYYY-MM-DD", jadi bisa dibandingkan sebagai teks.
+      let dari = this.dariTanggal;
+      let sampai = this.sampaiTanggal;
+      if (this.rentangTerbalik) { dari = this.sampaiTanggal; sampai = this.dariTanggal; }
       return this.daftar.filter(item => {
         if (this.filterRuangan && item.ruangan !== this.filterRuangan) return false;
+        if (dari && !(item.tanggal >= dari)) return false;
+        if (sampai && !(item.tanggal <= sampai)) return false;
         if (!kata) return true;
         return item.instansi.toLowerCase().includes(kata) || SiperuApi.tanggalIndo(item.tanggal).toLowerCase().includes(kata) || item.telepon.replace(/[\s\-]/g, '').includes(kata.replace(/[\s\-]/g, ''));
       });
@@ -62,8 +73,52 @@ Vue.component('room-table', {
     },
     resetFilter() {
       this.filterRuangan = '';
+      this.dariTanggal = '';
+      this.sampaiTanggal = '';
       this.cari = '';
       this.urutan = 'ruangan';
+    },
+    // Rentang cepat: geser = 0 bulan ini, -1 bulan lalu.
+    pakaiBulan(geser) {
+      const d = new Date();
+      const awal = new Date(d.getFullYear(), d.getMonth() + geser, 1);
+      const akhir = new Date(d.getFullYear(), d.getMonth() + geser + 1, 0);
+      const iso = t => t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+      this.dariTanggal = iso(awal);
+      this.sampaiTanggal = iso(akhir);
+    },
+    infoLaporan() {
+      let dari = this.dariTanggal;
+      let sampai = this.sampaiTanggal;
+      if (this.rentangTerbalik) { dari = this.sampaiTanggal; sampai = this.dariTanggal; }
+      let periode = 'Semua tanggal';
+      if (dari && sampai) periode = dari === sampai ? SiperuApi.tanggalIndo(dari) : SiperuApi.tanggalIndo(dari) + ' s.d. ' + SiperuApi.tanggalIndo(sampai);
+      else if (dari) periode = 'Mulai ' + SiperuApi.tanggalIndo(dari);
+      else if (sampai) periode = 'Sampai ' + SiperuApi.tanggalIndo(sampai);
+      const filter = [];
+      if (this.filterRuangan) filter.push('Ruangan: ' + this.filterRuangan);
+      if (this.cari.trim()) filter.push('Pencarian: "' + this.cari.trim() + '"');
+      const sesi = SiperuApi.bacaSesi();
+      const kini = new Date();
+      return {
+        judul: 'Laporan Pemakaian Ruangan',
+        periode: periode,
+        filter: filter.join(' · '),
+        dari: dari,
+        sampai: sampai,
+        oleh: sesi ? sesi.nama : '',
+        dicetak: SiperuApi.tanggalIndo(SiperuApi.tanggalHariIni()) + ' ' + String(kini.getHours()).padStart(2, '0') + ':' + String(kini.getMinutes()).padStart(2, '0')
+      };
+    },
+    // Yang diekspor = persis yang tampil di tabel (filter dan urutan yang sedang aktif).
+    dataLaporan() {
+      return this.tampil;
+    },
+    eksporExcel() {
+      SiperuEkspor.excel(this.dataLaporan(), this.infoLaporan());
+    },
+    eksporPdf() {
+      SiperuEkspor.pdf(this.dataLaporan(), this.infoLaporan(), this.ruanganList);
     },
     bukaTambah() {
       this.itemEdit = null;
